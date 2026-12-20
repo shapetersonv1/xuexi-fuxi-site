@@ -1,0 +1,9 @@
+{
+  "schema_version": 2,
+  "release_id": "2ebdd58f0ca2ac201b5b5b05abfb662144df06e919b4dc6178bd1fb29370e13c",
+  "manifest_sha256": "6094cfc87c2ff9fef0cf02b06493ead102ab93e06c5985e2b079ef268a07e600",
+  "hash_normalization": "text-newline-lf",
+  "created_at": "2026-12-20T15:11:47.441109+00:00",
+  "payload_files": 1543,
+  "payload_bytes": 87227470
+}

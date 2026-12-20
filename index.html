@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="warm" data-font="md">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#1d6f5c" />
+  <title>道生一 · 四考动态复习指挥台（2026 秋）</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./dashboard.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- 左侧导航栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">道</div>
+        <div class="brand-text">
+          <div class="brand-title">四考动态复习台</div>
+          <div class="brand-sub">2026 秋 · 考程驱动 V7</div>
+        </div>
+        <button class="icon-btn mobile-only" id="btn-close-sidebar" title="收起导航">✕</button>
+      </div>
+
+      <nav class="nav-group" aria-label="主工作区">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-icon">🧭</span><span>今日考程</span>
+        </button>
+        <button class="nav-item" data-view="reader">
+          <span class="nav-icon">📖</span><span>精华精读台</span>
+        </button>
+        <button class="nav-item" data-view="flashcards">
+          <span class="nav-icon">⚡</span><span>科学闪卡</span>
+          <span class="nav-badge" id="badge-due-cards">0</span>
+        </button>
+        <button class="nav-item" data-view="exam">
+          <span class="nav-icon">📝</span><span>刷题与模考</span>
+        </button>
+        <button class="nav-item" data-view="wrongbook">
+          <span class="nav-icon">🎯</span><span>全科错题本</span>
+          <span class="nav-badge danger" id="badge-wrong-count">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-divider"></div>
+
+      <div class="course-list-header">
+        <span class="section-label">课程切换</span>
+        <button class="chip-mini" id="btn-toggle-semester" title="循环切换：四考核心 → 本学期全部资料 → 历史归档">四考 (4)</button>
+      </div>
+      <div class="course-nav-list" id="sidebar-courses"></div>
+
+      <div class="sidebar-footer">
+        <div class="sync-status" id="sync-status">● 本地实时存档</div>
+        <button class="text-btn" id="btn-backup" title="导出或导入学习进度 JSON">备份 / 恢复</button>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <div class="main-wrap">
+      <!-- 顶部极简功能条 -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-btn mobile-only" id="btn-open-sidebar" title="展开菜单">☰</button>
+          <div class="breadcrumb" id="topbar-breadcrumb">今日考程 · 四科动态规划</div>
+        </div>
+
+        <div class="topbar-center">
+          <button class="search-trigger" id="btn-open-search" title="全库毫秒级搜索 (Ctrl+K)">
+            <span id="search-placeholder-text">🔍 搜索公式、考点、错题或高清原图...</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <button class="icon-btn compact-search-btn" id="btn-open-search-compact" title="全局搜索 (Ctrl+K)">🔍</button>
+          <!-- 轻量番茄专注钟 -->
+          <div class="pomo-pill" id="pomo-widget" title="专注 40 分钟 + 闭眼提取 5 分钟">
+            <button class="pomo-mode" id="btn-pomo-mode" title="切换 40m专注 / 5m回忆">专注</button>
+            <span class="pomo-time" id="pomo-display">40:00</span>
+            <button class="pomo-btn" id="btn-pomo-toggle" title="开始/暂停">▶</button>
+            <button class="pomo-btn" id="btn-pomo-reset" title="重置">↺</button>
+          </div>
+
+          <!-- 字号调节 -->
+          <div class="segmented" title="调节阅读字号">
+            <button data-font-btn="sm">A-</button>
+            <button data-font-btn="md" class="active">A</button>
+            <button data-font-btn="lg">A+</button>
+          </div>
+
+          <!-- 三套护眼主题 -->
+          <div class="segmented" title="切换护眼主题">
+            <button data-theme-btn="warm" class="active" title="护眼暖纸（推荐长时阅读）">暖纸</button>
+            <button data-theme-btn="light" title="清透日间">日间</button>
+            <button data-theme-btn="dark" title="深夜柔墨">柔暗</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- 动态视图容器 -->
+      <main class="view-container" id="view-root">
+        <div class="loading-state">正在载入四科考程与逐日复习计划...</div>
+      </main>
+    </div>
+  </div>
+
+  <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
+  <nav class="mobile-tabbar" aria-label="移动端主导航">
+    <button class="mobile-tab active" data-view="dashboard"><span>🧭</span><span>今日</span></button>
+    <button class="mobile-tab" data-view="reader"><span>📖</span><span>精读</span></button>
+    <button class="mobile-tab" data-view="flashcards"><span>⚡</span><span>闪卡</span></button>
+    <button class="mobile-tab" data-view="exam"><span>📝</span><span>刷题</span></button>
+    <button class="mobile-tab" data-view="wrongbook"><span>🎯</span><span>错题</span></button>
+  </nav>
+
+  <!-- 全局 Ctrl+K 聚光灯搜索模态框 -->
+  <div class="modal-backdrop hidden" id="search-modal" role="dialog" aria-modal="true" aria-label="全局检索">
+    <div class="spotlight-box">
+      <div class="spotlight-input-row">
+        <span class="spotlight-icon">🔍</span>
+        <input type="text" id="spotlight-input" placeholder="输入关键词：如 氧垂曲线、SVI、HJ 19-2022、Pipeline、SHAP、活的灵魂、四条红线..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div class="spotlight-filters" id="spotlight-filters">
+        <button class="pill active" data-sf="all">全部</button>
+        <button class="pill" data-sf="visual">✨ 视觉一图流</button>
+        <button class="pill" data-sf="guide">两日精华</button>
+        <button class="pill" data-sf="card">闪卡/红黑榜</button>
+        <button class="pill" data-sf="quiz">39随堂原题</button>
+        <button class="pill" data-sf="drill">压轴专训</button>
+        <button class="pill" data-sf="mock">100分模拟卷</button>
+        <button class="pill" data-sf="slide">PPT原图OCR</button>
+      </div>
+      <div class="spotlight-results" id="spotlight-results"></div>
+    </div>
+  </div>
+
+  <!-- 原图高清灯箱模态框 -->
+  <div class="modal-backdrop hidden" id="lightbox-modal" role="dialog" aria-modal="true" aria-label="课件原图预览">
+    <div class="lightbox-box">
+      <div class="lightbox-header">
+        <div class="lightbox-title" id="lightbox-title">课件原图</div>
+        <div class="lightbox-actions">
+          <button class="btn-ghost" id="lb-zoom" title="切换放大/适应窗口">🔍 放大</button>
+          <button class="btn-ghost" id="lb-prev">← 上一页</button>
+          <button class="btn-ghost" id="lb-next">下一页 →</button>
+          <button class="btn-ghost" id="lb-close">关闭 (ESC)</button>
+        </div>
+      </div>
+      <div class="lightbox-body">
+        <div class="lightbox-img-pane">
+          <img id="lightbox-img" src="" alt="课件幻灯片原图" />
+        </div>
+        <div class="lightbox-ocr-pane">
+          <div class="ocr-label">识别文本对照（可复制）</div>
+          <pre id="lightbox-ocr"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 进度备份/恢复与跨端同步模态框 -->
+  <div class="modal-backdrop hidden" id="backup-modal" role="dialog" aria-modal="true" aria-label="学习进度备份与跨端同步">
+    <div class="dialog-box">
+      <div class="dialog-header">
+        <h3>学习进度备份与跨端同步</h3>
+        <button class="icon-btn" id="btn-close-backup">✕</button>
+      </div>
+      <p class="muted" id="backup-mode-desc">你的两日打卡、闪卡记忆曲线、压轴专训、模考成绩与错题本会自动保存于当前浏览器（本地运行模式下同时实时同步磁盘）。使用下方「跨端同步口令」可在电脑 / 手机 / 平板间一键迁移进度。</p>
+      <div class="sync-code-box">
+        <div class="sync-code-head">
+          <strong>🔗 跨端同步口令（明文编码，含完整学习记录）</strong>
+          <button class="chip-mini" id="btn-copy-sync-code">📋 生成并复制口令</button>
+        </div>
+        <textarea id="sync-code-input" rows="3" placeholder="点击右上角生成当前设备同步口令发给手机；或把另一台设备的同步口令粘贴到此处后点击「应用同步口令」..."></textarea>
+        <div style="display:flex;justify-content:flex-end;margin-top:8px">
+          <button class="btn-secondary" id="btn-apply-sync-code">📥 应用同步口令</button>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn-primary" id="btn-export-json">⬇ 导出进度 JSON</button>
+        <label class="btn-secondary" for="input-import-json">⬆ 导入进度 JSON</label>
+        <input type="file" id="input-import-json" accept=".json" hidden />
+        <button class="btn-danger-outline" id="btn-reset-progress">清空全部进度</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 轻量 Toast 提示 -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- 本地离线依赖（零 CDN 依赖，断网可用） -->
+  <script src="./vendor/katex/katex.min.js"></script>
+  <script src="./vendor/katex/auto-render.min.js"></script>
+  <script src="./vendor/marked.min.js"></script>
+  <script src="./vendor/mermaid.min.js"></script>
+  <script src="./dashboard.js"></script>
+  <script src="./progress.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
