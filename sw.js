@@ -4,7 +4,7 @@
  * /api/* 本地接口：直连网络，永不缓存。
  */
 const CACHE_PREFIX = "daoshengyi-studio-";
-const CACHE_NAME = "daoshengyi-studio-v7-52a23e4f8d62fbb7";
+const CACHE_NAME = "daoshengyi-studio-v7-29741a59c4c1cde9";
 const CORE_ASSETS = [
   "./",
   "./index.html",
