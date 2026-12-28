@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
   <meta name="theme-color" content="#1d6f5c" />
-  <title>道生一 · 四考动态复习指挥台（2026 秋）</title>
+  <title>道生一 · 资料本源复习台（2026 秋）</title>
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
   <link rel="apple-touch-icon" href="./assets/icon-192.png" />
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -20,37 +20,23 @@
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">道</div>
         <div class="brand-text">
-          <div class="brand-title">四考动态复习台</div>
-          <div class="brand-sub">2026 秋 · 考程驱动 V7</div>
+          <div class="brand-title">资料本源复习台</div>
+          <div class="brand-sub">资料本源 · 复习点 · 习题</div>
         </div>
         <button class="icon-btn mobile-only" id="btn-close-sidebar" title="收起导航">✕</button>
       </div>
 
-      <nav class="nav-group" aria-label="主工作区">
-        <button class="nav-item active" data-view="dashboard">
-          <span class="nav-icon">🧭</span><span>今日考程</span>
-        </button>
-        <button class="nav-item" data-view="reader">
-          <span class="nav-icon">📖</span><span>精华精读台</span>
-        </button>
-        <button class="nav-item" data-view="flashcards">
-          <span class="nav-icon">⚡</span><span>科学闪卡</span>
-          <span class="nav-badge" id="badge-due-cards">0</span>
-        </button>
-        <button class="nav-item" data-view="exam">
-          <span class="nav-icon">📝</span><span>刷题与模考</span>
-        </button>
-        <button class="nav-item" data-view="wrongbook">
-          <span class="nav-icon">🎯</span><span>全科错题本</span>
-          <span class="nav-badge danger" id="badge-wrong-count">0</span>
-        </button>
+      <nav class="nav-group" aria-label="课程三主链">
+        <button class="nav-item active" data-view="source"><span class="nav-icon">01</span><span>资料本源</span></button>
+        <button class="nav-item" data-view="review"><span class="nav-icon">02</span><span>复习点</span></button>
+        <button class="nav-item" data-view="practice"><span class="nav-icon">03</span><span>习题</span></button>
       </nav>
 
       <div class="sidebar-divider"></div>
 
       <div class="course-list-header">
         <span class="section-label">课程切换</span>
-        <button class="chip-mini" id="btn-toggle-semester" title="循环切换：四考核心 → 本学期全部资料 → 历史归档">四考 (4)</button>
+        <span class="chip-mini" id="btn-toggle-semester" title="只显示四门当前考试课程">四考 (4)</span>
       </div>
       <div class="course-nav-list" id="sidebar-courses"></div>
 
@@ -66,12 +52,12 @@
       <header class="topbar">
         <div class="topbar-left">
           <button class="icon-btn mobile-only" id="btn-open-sidebar" title="展开菜单">☰</button>
-          <div class="breadcrumb" id="topbar-breadcrumb">今日考程 · 四科动态规划</div>
+          <div class="breadcrumb" id="topbar-breadcrumb">资料本源 · 复习点 · 习题</div>
         </div>
 
         <div class="topbar-center">
           <button class="search-trigger" id="btn-open-search" title="全库毫秒级搜索 (Ctrl+K)">
-            <span id="search-placeholder-text">🔍 搜索公式、考点、错题或高清原图...</span>
+            <span id="search-placeholder-text">🔍 搜索本源、复习点或习题...</span>
             <kbd>Ctrl K</kbd>
           </button>
         </div>
@@ -79,7 +65,7 @@
         <div class="topbar-right">
           <button class="icon-btn compact-search-btn" id="btn-open-search-compact" title="全局搜索 (Ctrl+K)">🔍</button>
           <!-- 轻量番茄专注钟 -->
-          <div class="pomo-pill" id="pomo-widget" title="专注 40 分钟 + 闭眼提取 5 分钟">
+          <div class="pomo-pill auxiliary-ui" id="pomo-widget" title="辅助专注工具已退出主界面">
             <button class="pomo-mode" id="btn-pomo-mode" title="切换 40m专注 / 5m回忆">专注</button>
             <span class="pomo-time" id="pomo-display">40:00</span>
             <button class="pomo-btn" id="btn-pomo-toggle" title="开始/暂停">▶</button>
@@ -104,18 +90,16 @@
 
       <!-- 动态视图容器 -->
       <main class="view-container" id="view-root">
-        <div class="loading-state">正在载入四科考程与逐日复习计划...</div>
+        <div class="loading-state">正在载入资料本源、复习点与习题...</div>
       </main>
     </div>
   </div>
 
   <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
-  <nav class="mobile-tabbar" aria-label="移动端主导航">
-    <button class="mobile-tab active" data-view="dashboard"><span>🧭</span><span>今日</span></button>
-    <button class="mobile-tab" data-view="reader"><span>📖</span><span>精读</span></button>
-    <button class="mobile-tab" data-view="flashcards"><span>⚡</span><span>闪卡</span></button>
-    <button class="mobile-tab" data-view="exam"><span>📝</span><span>刷题</span></button>
-    <button class="mobile-tab" data-view="wrongbook"><span>🎯</span><span>错题</span></button>
+  <nav class="mobile-tabbar" aria-label="移动端三主链">
+    <button class="mobile-tab active" data-view="source"><span>01</span><span>本源</span></button>
+    <button class="mobile-tab" data-view="review"><span>02</span><span>复习点</span></button>
+    <button class="mobile-tab" data-view="practice"><span>03</span><span>习题</span></button>
   </nav>
 
   <!-- 全局 Ctrl+K 聚光灯搜索模态框 -->
@@ -128,13 +112,9 @@
       </div>
       <div class="spotlight-filters" id="spotlight-filters">
         <button class="pill active" data-sf="all">全部</button>
-        <button class="pill" data-sf="visual">✨ 视觉一图流</button>
-        <button class="pill" data-sf="guide">两日精华</button>
-        <button class="pill" data-sf="card">闪卡/红黑榜</button>
-        <button class="pill" data-sf="quiz">39随堂原题</button>
-        <button class="pill" data-sf="drill">压轴专训</button>
-        <button class="pill" data-sf="mock">100分模拟卷</button>
-        <button class="pill" data-sf="slide">PPT原图OCR</button>
+        <button class="pill" data-sf="source">资料本源</button>
+        <button class="pill" data-sf="review">复习点</button>
+        <button class="pill" data-sf="practice">习题</button>
       </div>
       <div class="spotlight-results" id="spotlight-results"></div>
     </div>
@@ -171,7 +151,7 @@
         <h3>学习进度备份与跨端同步</h3>
         <button class="icon-btn" id="btn-close-backup">✕</button>
       </div>
-      <p class="muted" id="backup-mode-desc">你的两日打卡、闪卡记忆曲线、压轴专训、模考成绩与错题本会自动保存于当前浏览器（本地运行模式下同时实时同步磁盘）。使用下方「跨端同步口令」可在电脑 / 手机 / 平板间一键迁移进度。</p>
+      <p class="muted" id="backup-mode-desc">习题作答、复习回忆和错题记录只保存在当前浏览器（本地运行模式下可同步到本地磁盘）。公开静态站不发布个人进度；需要迁移时可使用下方口令。</p>
       <div class="sync-code-box">
         <div class="sync-code-head">
           <strong>🔗 跨端同步口令（明文编码，含完整学习记录）</strong>

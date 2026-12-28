@@ -17,8 +17,16 @@
     autumnCardSet: new Set(),
     searchIndex: null,
     courseCache: new Map(),
-    view: "dashboard", // dashboard | reader | flashcards | exam | wrongbook
-    courseId: "ai_env_innovation",
+    view: "source", // source | review | practice（旧路由仅作兼容跳转）
+    courseId: "maogai_2023",
+    sourcePage: null,
+    sourceChapter: "all",
+    sourceDoc: "all",
+    reviewMode: "points", // points | recall
+    reviewFilter: "all", // teacher | all | supplement
+    reviewFocus: null,
+    reviewRecallIdx: 0,
+    reviewRecallFlipped: false,
     planDate: "",        // 指挥台当前查看日期（不污染正式考表）
     courseScope: "core", // core (四考) | autumn (本学期全部资料) | all (含历史归档)
     // Reader
@@ -541,7 +549,9 @@
   async function ensureSearchIndex() {
     if (state.searchIndex) return state.searchIndex;
     const res = await fetch("./data/search_index.json", { cache: "no-cache" });
-    state.searchIndex = res.ok ? await res.json() : [];
+    const records = res.ok ? await res.json() : [];
+    const coreIds = new Set(getCoreExamCourses().map((c) => c.id));
+    state.searchIndex = records.filter((x) => coreIds.has(x.c));
     return state.searchIndex;
   }
 
@@ -581,7 +591,7 @@
   function renderSidebarCourses() {
     const list = document.getElementById("sidebar-courses");
     if (!list || !state.manifest) return;
-    const courses = getVisibleCourses();
+    const courses = getCoreExamCourses();
     const semBtn = document.getElementById("btn-toggle-semester");
     if (semBtn) {
       if (state.courseScope === "all") {
@@ -608,8 +618,8 @@
     list.querySelectorAll(".course-nav-btn").forEach((btn) => {
       btn.onclick = () => {
         const cid = btn.dataset.cid;
-        const nextView = state.view === "dashboard" || state.view === "wrongbook" ? "reader" : state.view;
-        navigate(nextView, { courseId: cid });
+        const nextView = ["source", "review", "practice"].includes(state.view) ? state.view : "source";
+        navigate(nextView, { courseId: cid, sourcePage: null, sourceDoc: "all" });
         closeMobileSidebar();
       };
     });
@@ -663,12 +673,14 @@
   let suppressHashSync = false;
 
   function buildHashForCurrentState() {
-    if (state.view === "dashboard") return "#dashboard";
-    if (state.view === "wrongbook") return "#wrongbook";
-    if (state.view === "reader") return `#reader/${encodeURIComponent(state.courseId)}/${encodeURIComponent(state.readerTab)}`;
-    if (state.view === "exam") return `#exam/${encodeURIComponent(state.courseId)}/${encodeURIComponent(state.examMode)}`;
-    if (state.view === "flashcards") return `#flashcards/${encodeURIComponent(state.courseId)}`;
-    return "#dashboard";
+    const cid = encodeURIComponent(state.courseId);
+    if (state.view === "review") return `#review/${cid}/${encodeURIComponent(state.reviewMode)}`;
+    if (state.view === "practice") return `#practice/${cid}/${encodeURIComponent(state.examMode)}`;
+    if (state.view === "source") {
+      const page = state.sourcePage ? `/page/${encodeURIComponent(state.sourceChapter)}/${encodeURIComponent(state.sourcePage)}` : "";
+      return `#source/${cid}${page}`;
+    }
+    return `#source/${cid}`;
   }
 
   function syncUrlHash() {
@@ -687,23 +699,35 @@
     const raw = (window.location.hash || "").replace(/^#\/?/, "").trim();
     if (!raw) return null;
     const parts = raw.split("/").map((x) => decodeURIComponent(x));
-    const view = parts[0];
-    if (!["dashboard", "reader", "flashcards", "exam", "wrongbook"].includes(view)) return null;
+    let view = parts[0];
     const opts = {};
-    if (parts[1] && state.manifest?.courses?.some((c) => c.id === parts[1])) {
-      opts.courseId = parts[1];
+    if (parts[1] && state.manifest?.courses?.some((c) => c.id === parts[1])) opts.courseId = parts[1];
+    // 旧书签不再打开旧计划产品，只映射到对应主链。
+    if (view === "dashboard") view = "source";
+    if (view === "reader") {
+      view = parts[2] === "gallery" ? "source" : "review";
+      if (parts[2] === "gallery") { opts.sourceChapter = parts[3] || "all"; opts.sourcePage = parts[4] || null; }
     }
-    if (view === "reader" && parts[2] && ["two_day", "cram", "visuals", "quick", "final", "gallery"].includes(parts[2])) {
-      opts.readerTab = parts[2];
+    if (view === "flashcards") { view = "review"; opts.reviewMode = "recall"; }
+    if (view === "exam") { view = "practice"; opts.examMode = parts[2] || "mock_practice"; }
+    if (view === "wrongbook") { view = "practice"; opts.examMode = "wrongbook"; }
+    if (!["source", "review", "practice"].includes(view)) return null;
+    if (view === "source" && parts[2] === "page") {
+      opts.sourceChapter = parts[3] || "all";
+      opts.sourcePage = parts[4] || null;
     }
-    if (view === "exam" && parts[2] && ["mock_timed", "mock_practice", "drill", "quiz_bank"].includes(parts[2])) {
-      opts.examMode = parts[2];
-    }
+    if (view === "review" && parts[2] && ["points", "recall"].includes(parts[2])) opts.reviewMode = parts[2];
+    if (view === "practice" && parts[2] && ["mock_timed", "mock_practice", "drill", "quiz_bank", "wrongbook"].includes(parts[2])) opts.examMode = parts[2];
     return { view, opts };
   }
 
   // ==================== 路由导航 ====================
   async function navigate(view, opts = {}) {
+    if (view === "dashboard") view = "source";
+    if (view === "reader") view = opts.readerTab === "gallery" ? "source" : "review";
+    if (view === "flashcards") { view = "review"; opts.reviewMode = "recall"; }
+    if (view === "exam") view = "practice";
+    if (view === "wrongbook") { view = "practice"; opts.examMode = "wrongbook"; }
     cleanupObserversAndTimersOnLeave(view);
 
     state.view = view;
@@ -715,9 +739,21 @@
       state.quizChapter = "all";
       state.quizFilter = "all";
       state.readerFilter = "all";
+      state.sourcePage = null;
+      state.sourceChapter = "all";
+      state.sourceDoc = "all";
+      state.reviewFocus = null;
+      state.reviewRecallIdx = 0;
+      state.reviewRecallFlipped = false;
     } else if (opts.courseId) {
       state.courseId = opts.courseId;
     }
+    if (opts.sourcePage !== undefined) state.sourcePage = opts.sourcePage;
+    if (opts.sourceChapter !== undefined) state.sourceChapter = opts.sourceChapter;
+    if (opts.sourceDoc !== undefined) state.sourceDoc = opts.sourceDoc;
+    if (opts.reviewMode) state.reviewMode = opts.reviewMode;
+    if (opts.reviewFilter) state.reviewFilter = opts.reviewFilter;
+    if (opts.point) { state.reviewFocus = opts.point; state.reviewMode = "points"; }
     if (opts.readerTab) state.readerTab = opts.readerTab;
     if (opts.readerFilter) state.readerFilter = opts.readerFilter;
     if (opts.examMode) state.examMode = opts.examMode;
@@ -737,11 +773,9 @@
     const curCourseMeta = (state.manifest?.courses || []).find((c) => c.id === state.courseId);
     const bc = document.getElementById("topbar-breadcrumb");
     const viewLabels = {
-      dashboard: "今日考程 · 四科动态规划",
-      reader: `精华精读台 · ${curCourseMeta?.name || ""}`,
-      flashcards: `科学闪卡 · ${state.fcScope === "all" ? `四考混刷` : curCourseMeta?.name || ""}`,
-      exam: `刷题、专训与模考 · ${curCourseMeta?.name || ""}`,
-      wrongbook: "四科错题本 · 精准清零",
+      source: `资料本源 · ${curCourseMeta?.name || ""}`,
+      review: `复习点 · ${curCourseMeta?.name || ""}`,
+      practice: `习题 · ${curCourseMeta?.name || ""}`,
     };
     if (bc) bc.textContent = viewLabels[view] || "";
 
@@ -749,11 +783,9 @@
     root.innerHTML = '<div class="loading-state">加载中...</div>';
 
     try {
-      if (view === "dashboard") await renderDashboard(root);
-      else if (view === "reader") await renderReader(root, opts);
-      else if (view === "flashcards") await renderFlashcards(root, opts);
-      else if (view === "exam") await renderExam(root, opts);
-      else if (view === "wrongbook") await renderWrongBook(root);
+      if (view === "source") await renderSource(root, opts);
+      else if (view === "review") await renderReview(root, opts);
+      else if (view === "practice") await renderPractice(root, opts);
     } catch (err) {
       console.error(err);
       root.innerHTML = `<div class="card"><h3>页面加载异常</h3><p class="muted">${escapeHtml(err.message)}</p></div>`;
@@ -763,7 +795,236 @@
     }
   }
 
-  // ==================== 视图 1：V7 四考动态指挥台（实现见 dashboard.js） ====================
+  // ==================== 三主链：资料本源 → 复习点 → 习题 ====================
+  function coreOf(course) {
+    return course?.core || {
+      source: { status: "pending", headline: "资料本源待整理", documents: [], evidence: [], references: [] },
+      review: { status: "pending", headline: "复习点待整理", points: [], pending: [] },
+      practice: { status: "pending", headline: "习题待整理", sets: [], note: "本课程未纳入四考三主链。" },
+    };
+  }
+
+  function sourceStatusLabel(status) {
+    return { ready: "已接入本源", partial: "部分本源已接入", pending: "待补资料", legacy_only: "暂存训练" }[status] || status;
+  }
+
+  function coreChainHeader(course, active, note = "") {
+    const core = coreOf(course);
+    const counts = {
+      source: core.source?.documents?.length || 0,
+      review: core.review?.points?.length || 0,
+      practice: (core.practice?.sets || []).reduce((n, s) => n + (s.count || 0), 0),
+    };
+    return `<section class="core-course-header">
+      <div class="core-course-title-row">
+        <div><div class="core-kicker">四考 · 来源优先</div><h1>${escapeHtml(course.name)}</h1></div>
+        <span class="core-status ${core.source?.status || "pending"}">${escapeHtml(sourceStatusLabel(core.source?.status))}</span>
+      </div>
+      <nav class="core-chain-nav" aria-label="课程三主链">
+        <button class="core-chain-tab ${active === "source" ? "active" : ""}" data-core-view="source"><b>01</b><span>资料本源</span><small>${counts.source} 份来源</small></button>
+        <button class="core-chain-tab ${active === "review" ? "active" : ""}" data-core-view="review"><b>02</b><span>复习点</span><small>${counts.review} 条可回源</small></button>
+        <button class="core-chain-tab ${active === "practice" ? "active" : ""}" data-core-view="practice"><b>03</b><span>习题</span><small>${counts.practice} 道训练记录</small></button>
+      </nav>
+      ${note ? `<p class="core-chain-note">${escapeHtml(note)}</p>` : ""}
+    </section>`;
+  }
+
+  function bindCoreChain(root, course) {
+    root.querySelectorAll("[data-core-view]").forEach((btn) => {
+      btn.onclick = () => navigate(btn.dataset.coreView, { courseId: course.id, sourcePage: null, sourceDoc: "all" });
+    });
+  }
+
+  function flattenSourcePages(course) {
+    const out = [];
+    for (const ch of course.gallery || []) {
+      for (const doc of ch.docs || []) {
+        for (const page of doc.pages || []) {
+          out.push({ ...page, ch_num: ch.chapter_num, ch_title: ch.chapter_title,
+            doc_label: doc.label, pdf_name: doc.pdf_name, doc_key: doc.pdf_name || doc.label,
+            source_pdf_url: doc.source_pdf_url || "", source_pdf_pages: doc.source_pdf_pages || [] });
+        }
+      }
+    }
+    return out;
+  }
+
+  function sourcePageButton(point, label = "回本源页") {
+    const page = point?.pdf_page || point?.pages?.[0];
+    if (!page) return "";
+    return `<button class="btn-ghost source-jump" data-source-page="${escapeHtml(page)}" data-source-ch="${escapeHtml(point.chapter_num ?? "")}" data-source-doc="${escapeHtml(point.rel_dir || "")}">↗ ${label} p.${escapeHtml(page)}</button>`;
+  }
+
+  function renderSourceViewer(container, course, opts = {}) {
+    const pages = flattenSourcePages(course);
+    if (!pages.length) {
+      container.innerHTML = `<div class="source-empty-viewer"><strong>原始页图暂无可公开显示内容</strong><p class="muted">请查看上方来源说明；原始照片或教材PDF补入后，在此按页核验。</p></div>`;
+      return;
+    }
+    let candidates = pages;
+    if (state.sourceDoc && state.sourceDoc !== "all") {
+      const byDoc = pages.filter((p) => p.doc_key === state.sourceDoc || p.doc_label === state.sourceDoc || p.pdf_name === state.sourceDoc || p.rel_dir === state.sourceDoc || p.doc_key === `${state.sourceDoc}.pdf`);
+      if (byDoc.length) candidates = byDoc;
+    }
+    if (state.sourceChapter !== "all" && state.sourceChapter !== "") {
+      const byChapter = candidates.filter((p) => String(p.ch_num) === String(state.sourceChapter));
+      if (byChapter.length) candidates = byChapter;
+    }
+    let current = candidates[0];
+    if (opts.sourcePage || state.sourcePage) {
+      const wanted = Number(opts.sourcePage || state.sourcePage);
+      current = candidates.find((p) => Number(p.index) === wanted) || pages.find((p) => Number(p.index) === wanted) || current;
+    }
+    if (!current) return;
+    state.sourcePage = current.index;
+    state.sourceChapter = String(current.ch_num);
+    state.sourceDoc = current.doc_key;
+    const docPages = pages.filter((p) => p.doc_key === current.doc_key);
+    const docOptions = [...new Map(pages.map((p) => [p.doc_key, p])).values()];
+    const pointCount = (coreOf(course).source?.evidence || []).filter((p) => (p.pages || []).map(Number).includes(Number(current.index))).length;
+    container.innerHTML = `<div class="source-viewer-card">
+      <div class="source-viewer-toolbar">
+        <label>来源文件<select id="source-doc-select">${docOptions.map((p) => `<option value="${escapeHtml(p.doc_key)}" ${p.doc_key === current.doc_key ? "selected" : ""}>${escapeHtml(p.pdf_name || p.doc_label)}</option>`).join("")}</select></label>
+        <label>页码<select id="source-page-select">${docPages.map((p) => `<option value="${p.index}" ${Number(p.index) === Number(current.index) ? "selected" : ""}>PDF 第 ${p.index} 页</option>`).join("")}</select></label>
+        <span class="source-page-count">${docPages.findIndex((p) => p.index === current.index) + 1} / ${docPages.length}${pointCount ? ` · 本页 ${pointCount} 个教师/题目映射` : ""}</span>
+        ${current.source_pdf_url ? `<a class="btn-secondary" href="${escapeHtml(current.source_pdf_url)}#page=${Math.max(1, Number(current.index) - Number(current.source_pdf_pages?.[0] || 1) + 1)}" target="_blank" rel="noopener noreferrer">打开本章PDF · 原PDF第${current.index}页</a>` : ""}
+      </div>
+      <div class="source-page-layout">
+        <div class="source-page-image-wrap">${current.local_only || !current.img_url ? `<div class="source-no-image">原图仅在本地保留<br><small>OCR文字仍可读</small></div>` : `<img id="source-page-image" src="${current.img_url}" alt="${escapeHtml(current.pdf_name || current.doc_label)} 第${current.index}页" loading="eager">`}</div>
+        <div class="source-ocr"><div class="source-ocr-title">第 ${current.ch_num} 章 · ${escapeHtml(current.doc_label)} · PDF p.${current.index}</div><pre>${escapeHtml(current.text || current.preview || "本页为图像或公式页，无大段OCR文本")}</pre><button class="btn-secondary" id="source-open-lightbox">放大原图与OCR</button></div>
+      </div>
+      <div class="source-viewer-actions"><button class="btn-ghost" id="source-prev-page">← 上一页</button><button class="btn-ghost" id="source-next-page">下一页 →</button></div>
+    </div>`;
+    const choosePage = (page) => {
+      const found = pages.find((p) => p.doc_key === current.doc_key && Number(p.index) === Number(page));
+      if (!found) return;
+      state.sourcePage = found.index; state.sourceChapter = String(found.ch_num); state.sourceDoc = found.doc_key;
+      syncUrlHash(); renderSourceViewer(container, course);
+    };
+    container.querySelector("#source-doc-select").onchange = (e) => {
+      const found = pages.find((p) => p.doc_key === e.target.value);
+      if (found) { state.sourceDoc = found.doc_key; state.sourcePage = found.index; state.sourceChapter = String(found.ch_num); syncUrlHash(); renderSourceViewer(container, course); }
+    };
+    container.querySelector("#source-page-select").onchange = (e) => choosePage(e.target.value);
+    const idx = docPages.findIndex((p) => p.index === current.index);
+    container.querySelector("#source-prev-page").onclick = () => { if (idx > 0) choosePage(docPages[idx - 1].index); };
+    container.querySelector("#source-next-page").onclick = () => { if (idx + 1 < docPages.length) choosePage(docPages[idx + 1].index); };
+    container.querySelector("#source-open-lightbox").onclick = () => openLightbox([current], 0);
+    container.querySelector("#source-page-image")?.addEventListener("click", () => openLightbox([current], 0));
+  }
+
+  async function renderSource(root, opts = {}) {
+    const course = await loadCourse(state.courseId);
+    const core = coreOf(course);
+    const source = core.source || {};
+    const documents = source.documents || [];
+    const evidence = source.evidence || [];
+    root.innerHTML = `${coreChainHeader(course, "source", source.headline)}
+      <div class="core-boundary"><strong>来源边界</strong><span>${escapeHtml(source.boundary || "未提供来源说明。")}</span></div>
+      <section class="core-section"><div class="core-section-heading"><h2>资料清单</h2><span class="muted">原件、转写、历史参考和待补资料分开标记</span></div>
+        <div class="source-document-grid">${documents.map((doc) => `<article class="source-document ${doc.status}">
+          <div class="source-document-top"><span class="source-kind">${escapeHtml({ textbook: "教材PDF", teacher_transcript: "教师串讲", teacher_questions: "教师题库", teacher_courseware: "教师课件", teacher_reference: "教师资料", historical_reference: "历史参考", pending: "待补资料", reference: "参考资料" }[doc.kind] || "资料")}</span><span class="trust-badge trust-${escapeHtml(doc.trust || "D")}">${escapeHtml(doc.trust || "D")}级</span></div>
+          <h3>${escapeHtml(doc.title)}</h3><p>${escapeHtml(doc.note || "")}</p>
+          <div class="source-document-meta">${doc.page_count ? `${doc.page_count} 页 · ` : ""}${doc.card_count ? `${doc.card_count} 条映射 · ` : ""}${escapeHtml(sourceStatusLabel(doc.status))}</div>
+          ${doc.status === "available" && ["teacher_courseware", "course_pdf"].includes(doc.kind) && course.gallery?.length ? `<button class="btn-secondary" data-source-doc="${escapeHtml(doc.file_name || doc.id)}">查看对应页图</button>` : ""}
+          ${doc.source_pdf_url ? `<a class="btn-secondary" href="${escapeHtml(doc.source_pdf_url)}" target="_blank" rel="noopener noreferrer">打开原PDF</a>` : ""}
+          ${doc.chapters?.length ? `<div class="source-chapter-pdfs">${doc.chapters.map((ch) => `<a href="${escapeHtml(ch.source_pdf_url)}" target="_blank" rel="noopener noreferrer">第${escapeHtml(ch.chapter_num)}章 · 原${ch.source_pdf_pages?.[0]}—${ch.source_pdf_pages?.[1]}页</a>`).join("")}</div>` : ""}
+        </article>`).join("")}</div>
+      </section>
+      ${source.references?.length ? `<section class="core-section"><div class="core-section-heading"><h2>法规与导则证据</h2><span class="muted">官方链接仅作依据，不替代教材正文</span></div><div class="source-reference-list">${source.references.map((ref) => `<a class="source-reference" href="${escapeHtml(ref.url)}" target="_blank" rel="noopener noreferrer"><strong>${escapeHtml(ref.title)}</strong><span>${escapeHtml(ref.note)}</span></a>`).join("")}</div></section>` : ""}
+      <section class="core-section"><div class="core-section-heading"><h2>本源页图与OCR</h2><span class="muted">选择文件和页码，不使用计划式分页</span></div><div id="source-viewer"></div></section>
+      ${source.transcription_md ? `<details class="source-transcription"><summary>查看教师题库照片人工转写（原始照片待补）</summary><div class="prose">${mdToHtml(source.transcription_md)}</div></details>` : ""}
+      <section class="core-section"><div class="core-section-heading"><h2>重点位置映射</h2><span class="muted">${evidence.length} 条记录 · 点击页码回看，点击复习点进入整理</span></div>
+        ${evidence.length ? `<div class="source-evidence-list">${evidence.map((item) => `<article class="source-evidence-item" id="evidence-${escapeHtml(item.id)}"><div><div class="source-evidence-title">${escapeHtml(item.title)}</div><div class="muted">${escapeHtml(item.chapter || "")} · ${escapeHtml(item.loc || "")}</div></div><div class="source-evidence-actions">${sourcePageButton(item)}${item.id && (core.review.points || []).some((p) => p.id === item.id) ? `<button class="btn-ghost" data-source-review="${escapeHtml(item.id)}">复习点 →</button>` : ""}</div></article>`).join("")}</div>` : `<div class="core-empty">暂无可核验的重点位置映射。补入本源后再生成，不用旧综合稿填充。</div>`}
+      </section>`;
+    bindCoreChain(root, course);
+    renderSourceViewer(root.querySelector("#source-viewer"), course, opts);
+    root.querySelectorAll("[data-source-doc]").forEach((btn) => {
+      if (btn.classList.contains("source-jump")) return;
+      btn.onclick = () => { state.sourceDoc = btn.dataset.sourceDoc; state.sourcePage = null; state.sourceChapter = "all"; syncUrlHash(); renderSource(root); };
+    });
+    root.querySelectorAll("[data-source-page]").forEach((btn) => {
+      btn.onclick = () => { state.sourcePage = Number(btn.dataset.sourcePage); state.sourceChapter = btn.dataset.sourceCh || "all"; if (btn.dataset.sourceDoc) state.sourceDoc = btn.dataset.sourceDoc; syncUrlHash(); renderSource(root); };
+    });
+    root.querySelectorAll("[data-source-review]").forEach((btn) => {
+      btn.onclick = () => navigate("review", { courseId: course.id, point: btn.dataset.sourceReview, reviewMode: "points" });
+    });
+    await enhanceRichContent(root);
+  }
+
+  function reviewPointSourceButton(point) {
+    const page = point?.pdf_page || point?.pages?.[0];
+    if (!page) return "";
+    return `<button class="btn-ghost" data-review-source="${escapeHtml(point.id)}" data-page="${escapeHtml(page)}" data-doc="${escapeHtml(point.rel_dir || "")}">↗ 回本源 p.${escapeHtml(page)}</button>`;
+  }
+
+  function renderReviewRecall(container, course, points) {
+    if (!points.length) { container.innerHTML = `<div class="core-empty">暂无可回忆的已核验复习点。</div>`; return; }
+    state.reviewRecallIdx = Math.max(0, Math.min(state.reviewRecallIdx, points.length - 1));
+    const point = points[state.reviewRecallIdx];
+    container.innerHTML = `<div class="recall-shell"><div class="recall-progress">复习点 ${state.reviewRecallIdx + 1} / ${points.length} · 先回忆，再揭晓</div><article class="recall-card" id="recall-card"><div class="muted">${escapeHtml(point.chapter)} · ${escapeHtml(point.tag)}</div><h2>${mdToHtml(point.title)}</h2>${state.reviewRecallFlipped ? `<div class="recall-answer prose">${mdToHtml(point.content_md)}</div>` : `<div class="recall-hint">闭眼或口述完整要点，再点击下方揭晓</div>`}</article><div class="recall-actions"><button class="btn-ghost" id="recall-prev">← 上一条</button><button class="btn-primary" id="recall-flip">${state.reviewRecallFlipped ? "收起答案" : "显示整理答案"}</button><button class="btn-ghost" id="recall-next">下一条 →</button></div>${reviewPointSourceButton(point)}</div>`;
+    container.querySelector("#recall-flip").onclick = () => { state.reviewRecallFlipped = !state.reviewRecallFlipped; renderReviewRecall(container, course, points); };
+    container.querySelector("#recall-prev").onclick = () => { state.reviewRecallIdx = (state.reviewRecallIdx - 1 + points.length) % points.length; state.reviewRecallFlipped = false; renderReviewRecall(container, course, points); };
+    container.querySelector("#recall-next").onclick = () => { state.reviewRecallIdx = (state.reviewRecallIdx + 1) % points.length; state.reviewRecallFlipped = false; renderReviewRecall(container, course, points); };
+    container.querySelector("[data-review-source]")?.addEventListener("click", (e) => {
+      const b = e.currentTarget; navigate("source", { courseId: course.id, sourcePage: Number(b.dataset.page), sourceDoc: b.dataset.doc || "all", sourceChapter: "all" });
+    });
+  }
+
+  async function renderReview(root, opts = {}) {
+    const course = await loadCourse(state.courseId);
+    const core = coreOf(course);
+    const review = core.review || {};
+    const allPoints = review.points || [];
+    if (state.reviewMode === "recall") {
+      root.innerHTML = `${coreChainHeader(course, "review", review.headline)}<div class="review-mode-bar"><button class="btn-ghost" id="review-back-points">← 返回复习点排版</button><span class="muted">不安排每日配额，只按本源顺序主动提取</span></div><div id="review-recall"></div>`;
+      bindCoreChain(root, course);
+      root.querySelector("#review-back-points").onclick = () => navigate("review", { courseId: course.id, reviewMode: "points" });
+      renderReviewRecall(root.querySelector("#review-recall"), course, allPoints);
+      await enhanceRichContent(root); return;
+    }
+    const filter = state.reviewFilter || "all";
+    const points = filter === "teacher" ? allPoints.filter((p) => p.tier === "teacher") : filter === "supplement" ? allPoints.filter((p) => p.tier === "supplement") : allPoints;
+    const chapters = [...new Set(points.map((p) => p.chapter || "未分章"))];
+    root.innerHTML = `${coreChainHeader(course, "review", review.headline)}
+      <div class="review-toolbar"><div class="toolbar-group"><button class="pill ${filter === "all" ? "active" : ""}" data-review-filter="all">全部 (${allPoints.length})</button><button class="pill ${filter === "teacher" ? "active" : ""}" data-review-filter="teacher">教师/本源 (${allPoints.filter((p) => p.tier === "teacher").length})</button><button class="pill ${filter === "supplement" ? "active" : ""}" data-review-filter="supplement">补充整理 (${allPoints.filter((p) => p.tier === "supplement").length})</button></div><button class="btn-secondary" id="review-start-recall" ${allPoints.length ? "" : "disabled"}>主动回忆</button></div>
+      ${review.pending?.length ? `<div class="core-boundary pending"><strong>待补边界</strong><span>${review.pending.map(escapeHtml).join("；")}</span></div>` : ""}
+      ${points.length ? `<div class="review-chapter-list">${chapters.map((chapter, chapterIdx) => `<details class="review-chapter" ${chapterIdx === 0 || (opts.point && points.some((p) => p.id === opts.point && p.chapter === chapter)) ? "open" : ""}><summary><span>${escapeHtml(chapter)}</span><span class="muted">${points.filter((p) => p.chapter === chapter).length} 条</span></summary><div class="review-point-list">${points.filter((p) => p.chapter === chapter).map((point) => `<article class="review-point" id="point-${escapeHtml(point.id)}"><div class="review-point-head"><div><span class="trust-badge trust-${escapeHtml(point.trust || "C")}">${escapeHtml(point.trust || "C")}级</span> <span class="tag">${escapeHtml(point.tag)}</span><h3>${mdToHtml(point.title)}</h3></div>${reviewPointSourceButton(point)}</div><div class="review-point-content prose">${mdToHtml(point.content_md)}</div><div class="review-point-source">出处：${escapeHtml(point.source_title || "课程资料")}${point.loc ? ` · ${escapeHtml(point.loc)}` : ""}</div></article>`).join("")}</div></details>`).join("")}</div>` : `<div class="core-empty"><h2>${escapeHtml(review.headline || "复习点待补")}</h2><p>补入资料本源并完成页码、答案和来源级别核验后，这里才会出现内容。</p></div>`}`;
+    bindCoreChain(root, course);
+    root.querySelectorAll("[data-review-filter]").forEach((btn) => { btn.onclick = () => { state.reviewFilter = btn.dataset.reviewFilter; renderReview(root); }; });
+    root.querySelector("#review-start-recall")?.addEventListener("click", () => { state.reviewRecallIdx = 0; state.reviewRecallFlipped = false; navigate("review", { courseId: course.id, reviewMode: "recall" }); });
+    root.querySelectorAll("[data-review-source]").forEach((btn) => { btn.onclick = () => navigate("source", { courseId: course.id, sourcePage: Number(btn.dataset.page), sourceDoc: btn.dataset.doc || "all", sourceChapter: "all" }); });
+    await enhanceRichContent(root);
+    const focus = opts.point || state.reviewFocus;
+    if (focus) { document.getElementById(`point-${focus}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); state.reviewFocus = null; }
+  }
+
+  async function renderPractice(root, opts = {}) {
+    const course = await loadCourse(state.courseId);
+    const core = coreOf(course);
+    const practice = core.practice || {};
+    const sets = practice.sets || [];
+    if (state.examMode !== "wrongbook" && !sets.some((s) => s.mode === state.examMode)) state.examMode = sets[0]?.mode || "wrongbook";
+    const wrongCount = Object.values(state.progress.wrongBook || {}).filter((w) => w.courseId === course.id).length;
+    root.innerHTML = `${coreChainHeader(course, "practice", practice.headline)}
+      <div class="core-boundary"><strong>习题边界</strong><span>${escapeHtml(practice.note || "题目按来源和训练属性分开；正式考试结构未公布时不作推断。")}</span></div>
+      <div class="practice-set-bar">${sets.map((set) => `<button class="practice-set ${state.examMode === set.mode ? "active" : ""}" data-practice-mode="${escapeHtml(set.mode)}"><strong>${escapeHtml(set.title)}</strong><span>${set.count || 0} 题 · ${set.kind === "teacher_source" ? "本源题" : set.kind === "training" ? "训练题" : "暂存"}</span><small>${escapeHtml(set.note || "")}</small></button>`).join("")}<button class="practice-set wrongbook-set ${state.examMode === "wrongbook" ? "active" : ""}" data-practice-mode="wrongbook"><strong>错题回练</strong><span>${wrongCount} 题 · 本课程</span><small>只作为习题内部的查漏补缺，不单独占主导航。</small></button></div>
+      <div id="practice-stage"></div>`;
+    bindCoreChain(root, course);
+    root.querySelectorAll("[data-practice-mode]").forEach((btn) => { btn.onclick = () => { state.examActive = null; state.wbDrillMode = false; navigate("practice", { courseId: course.id, examMode: btn.dataset.practiceMode }); }; });
+    const stage = root.querySelector("#practice-stage");
+    if (state.examMode === "wrongbook") {
+      state.wbCourseIds = [course.id]; state.wbCourseFilter = course.id;
+      await renderWrongBook(stage);
+    } else if (sets.length) {
+      await renderExam(stage, { ...opts, embedded: true });
+    } else {
+      stage.innerHTML = `<div class="core-empty">暂无可交互习题。补入本源并核验题目后再开放。</div>`;
+    }
+    await enhanceRichContent(root);
+  }
+
+  // ==================== 兼容旧引擎：以下函数只被三主链内部复用 ====================
   function getCourseDrillDoneCount(courseId) {
     const dp = state.progress.drillProgress || {};
     const prefix = `${courseId}_d_`;
@@ -1651,22 +1912,19 @@
         <span>📦 <strong>资料归藏模式</strong>：${escapeHtml(course.exam_note || "本课不纳入本轮四考，以下题库仅保留作知识检验参考。")}</span>
       </div>` : "";
 
-    root.innerHTML = `
+    root.innerHTML = opts.embedded ? `<div id="exam-stage"></div>` : `
       ${noExamBanner}
       <div class="exam-top-bar">
-        <div>
-          <h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(course.name)} · 实战刷题与模考</h1>
-          <div class="muted" style="font-size:12.5px;margin-top:2px">客观题按各科真实规则精准判分 · 压轴计算/大题带交互采分点清单 · 进度实时自动存档</div>
-        </div>
+        <div><h1 style="margin:0;font-size:20px;font-weight:800">${escapeHtml(course.name)} · 习题</h1>
+          <div class="muted" style="font-size:12.5px;margin-top:2px">本源题与训练题分开标识；答案性质和适用边界随题展示</div></div>
         <div class="toolbar-group">
-          ${hasQuiz ? `<button class="pill ${state.examMode === "quiz_bank" ? "active" : ""}" data-emode="quiz_bank">🔥 雨课堂 ${course.quiz_bank.length} 随堂原题</button>` : ""}
-          ${hasDrill ? `<button class="pill ${state.examMode === "drill" ? "active" : ""}" data-emode="drill">🏆 压轴拉分专训 (${course.drill_pack.question_count})</button>` : ""}
-          ${hasMock ? `<button class="pill ${state.examMode === "mock_timed" ? "active" : ""}" data-emode="mock_timed">⏱️ ${course.mock_exam.duration_min}分钟限时模考</button>` : ""}
-          ${hasMock ? `<button class="pill ${state.examMode === "mock_practice" ? "active" : ""}" data-emode="mock_practice">🎯 模拟卷逐题精练</button>` : ""}
+          ${hasQuiz ? `<button class="pill ${state.examMode === "quiz_bank" ? "active" : ""}" data-emode="quiz_bank">教师随堂题 ${course.quiz_bank.length}</button>` : ""}
+          ${hasDrill ? `<button class="pill ${state.examMode === "drill" ? "active" : ""}" data-emode="drill">专项训练 (${course.drill_pack.question_count})</button>` : ""}
+          ${hasMock ? `<button class="pill ${state.examMode === "mock_timed" ? "active" : ""}" data-emode="mock_timed">限时训练</button>` : ""}
+          ${hasMock ? `<button class="pill ${state.examMode === "mock_practice" ? "active" : ""}" data-emode="mock_practice">训练卷逐题作答</button>` : ""}
         </div>
       </div>
-      <div id="exam-stage"></div>
-    `;
+      <div id="exam-stage"></div>`;
 
     root.querySelectorAll("[data-emode]").forEach((b) => {
       b.onclick = () => {
@@ -2043,6 +2301,7 @@
           <span><span class="tag">${escapeHtml(q.code)}</span> · <span class="tag">${kindLabel}</span> · ${escapeHtml(q.chapter)}</span>
           <span>${escapeHtml(q.header)}</span>
         </div>
+        ${q.source_evidence?.pdf_page ? `<button class="btn-ghost quiz-source-link" data-qsource="${escapeHtml(q.id)}" data-page="${q.source_evidence.pdf_page}" data-doc="${escapeHtml(q.source_evidence.rel_dir || "")}">↗ 回本源课件 p.${q.source_evidence.pdf_page}</button>` : ""}
         <div class="q-stem">${mdToHtml(q.stem)}</div>
         ${q.options.length ? `
           <div class="opt-list">
@@ -2060,9 +2319,9 @@
                 </button>`;
             }).join("")}
           </div>` : `
-          <textarea class="answer-input" rows="3" data-qdraft="${q.id}" placeholder="先在脑中或此处列出作答要点（自动保存），再点击下方核对官方解析...">${escapeHtml(draft)}</textarea>`}
+          <textarea class="answer-input" rows="3" data-qdraft="${q.id}" placeholder="先在脑中或此处列出作答要点（自动保存），再点击下方核对参考答案与解析...">${escapeHtml(draft)}</textarea>`}
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-          <button class="btn-primary" data-qcheck="${q.id}">${status ? "已核对" : (isObj ? "提交判分" : "查看官方解析")}</button>
+          <button class="btn-primary" data-qcheck="${q.id}">${status ? "已核对" : (isObj ? "提交判分" : "查看参考答案与解析")}</button>
           ${status === "right" ? `<span class="tag P2">✓ 回答正确</span>` : ""}
           ${status === "wrong" ? `<span class="tag P0">✗ 已自动收入错题本</span>` : ""}
           ${status ? `<button class="btn-ghost" data-qretry="${q.id}">↺ 重做此题</button>` : ""}
@@ -2111,6 +2370,10 @@
     updateQuizHeaderStats();
 
     const bindQuizCard = (cardEl, q) => {
+      cardEl.querySelector("[data-qsource]")?.addEventListener("click", (e) => {
+        const b = e.currentTarget;
+        navigate("source", { courseId: course.id, sourcePage: Number(b.dataset.page), sourceDoc: b.dataset.doc || "all", sourceChapter: "all" });
+      });
       cardEl.querySelectorAll(".opt-btn").forEach((b) => {
         b.onclick = () => {
           if (state.progress.quizChecked[q.id]) return;
@@ -2151,7 +2414,7 @@
               source: "雨课堂随堂原题",
               title: `随堂 ${q.code} · ${q.stem.slice(0, 42)}`,
               stem: q.stem + "\n\n" + q.options.map((o) => `- ${o.key}. ${o.text}`).join("\n"),
-              answer_md: `官方标准答案：**${truth}**`,
+              answer_md: `课件/校订参考答案：**${truth}**（答案性质以本题说明为准）`,
               explanation_md: q.explanation_md,
             });
           }
@@ -2803,7 +3066,7 @@
         <div class="card" style="text-align:center;padding:56px 24px">
           <div style="font-size:40px;margin-bottom:10px">✨</div>
           <h2 style="margin:0 0 8px">${all.length === 0 ? "当前错题本干干净净！" : "当前筛选条件下已清空！"}</h2>
-          <p class="muted">去做 120 分钟模拟卷、刷 39 道雨课堂随堂原题或科学闪卡，任何卡壳题会自动收进这里方便考前二刷。</p>
+          <p class="muted">回到本课程的习题或复习点，卡壳题会自动收进这里，便于之后回练。</p>
           <div style="display:flex;justify-content:center;gap:10px;margin-top:16px">
             <button class="btn-primary" id="wb-go-quiz">🔥 刷水污染 39 随堂原题</button>
             <button class="btn-secondary" id="wb-go-fc">⚡ 刷全科科学闪卡</button>
@@ -2965,23 +3228,20 @@
 
   function triggerSpotlightItem(item) {
     if (!item) return;
-    const t = item.target;
+    const t = item.target || {};
     closeSpotlight();
-    if (t.view === "reader") {
-      navigate("reader", {
-        courseId: t.course,
-        readerTab: t.tab,
-        sec: t.sec,
-        vid: t.vid,
-        ch: t.ch,
-        page: t.page,
-        img_url: t.img_url || item.img,
-      });
+    if (t.view === "source") {
+      navigate("source", { courseId: t.course, sourceChapter: t.ch || "all", sourcePage: t.page || null, sourceDoc: "all" });
+    } else if (t.view === "review") {
+      navigate("review", { courseId: t.course, point: t.point, reviewMode: "points" });
+    } else if (t.view === "practice") {
+      navigate("practice", { courseId: t.course, examMode: t.mode, qid: t.qid });
+    } else if (t.view === "reader") {
+      navigate("review", { courseId: t.course, point: t.sec });
     } else if (t.view === "flashcards") {
-      state.fcScope = "course"; state.fcCourseIds = null; state.fcQueueMode = "all"; state.fcKind = "all";
-      navigate("flashcards", { courseId: t.course, card: t.card });
+      navigate("review", { courseId: t.course, point: t.card });
     } else if (t.view === "exam") {
-      navigate("exam", { courseId: t.course, examMode: t.mode, qid: t.qid });
+      navigate("practice", { courseId: t.course, examMode: t.mode, qid: t.qid });
     }
   }
 
@@ -3001,7 +3261,7 @@
     const resEl = document.getElementById("spotlight-results");
     const idx = state.searchIndex || [];
     const q = (query || "").trim().toLowerCase();
-    const typeLabels = { visual: "视觉一图流", guide: "两日精华", card: "闪卡", quiz: "随堂39题", drill: "压轴专训", mock: "模拟卷", slide: "PPT原图" };
+    const typeLabels = { source: "资料本源", review: "复习点", practice: "习题", visual: "归档视觉", guide: "归档资料", card: "复习点", quiz: "习题", drill: "习题", mock: "习题", slide: "资料本源" };
 
     let filtered = idx;
     if (state.sfKind !== "all") filtered = filtered.filter((x) => x.t === state.sfKind);
@@ -3014,7 +3274,7 @@
 
     let matches;
     if (!q) {
-      const defPool = filtered.filter((x) => x.t === "visual" || x.t === "guide");
+      const defPool = filtered.filter((x) => x.t === "review" || x.t === "source");
       matches = sortCoreFirst(defPool.length ? defPool : filtered).slice(0, 16);
     } else {
       const terms = q.split(/\s+/).filter(Boolean);
@@ -3170,10 +3430,8 @@
       b.onclick = () => { state.wbDrillMode = false; if (b.dataset.view === "flashcards") state.fcCourseIds = null; if (b.dataset.view === "wrongbook") state.wbCourseIds = null; navigate(b.dataset.view); closeMobileSidebar(); };
     });
     document.getElementById("btn-toggle-semester").onclick = () => {
-      const order = ["core", "autumn", "all"];
-      state.courseScope = order[(order.indexOf(state.courseScope) + 1) % order.length];
+      state.courseScope = "core";
       renderSidebarCourses();
-      if (state.view === "dashboard") renderDashboard(document.getElementById("view-root"));
     };
     // 主题与字号（无缝重绘当前页面全部 Mermaid 图表，绝不丢失滚动或挖空状态！）
     document.querySelectorAll("[data-theme-btn]").forEach((b) => {
@@ -3386,7 +3644,7 @@
     const visTot = state.manifest.stats?.total_visual_posters || 0;
     const phEl = document.getElementById("search-placeholder-text");
     if (phEl && slideTot) {
-      phEl.textContent = `🔍 搜索四科考点、${visTot ? `${visTot} 张一图流、` : ""}压轴专训或 ${slideTot.toLocaleString()} 页原图...`;
+      phEl.textContent = `🔍 搜索四科本源、复习点、习题${slideTot ? `或 ${slideTot.toLocaleString()} 页页图` : ""}...`;
     }
 
     await syncProgressFromServer();
@@ -3410,14 +3668,17 @@
       suppressHashSync = true;
       navigate(parsed.view, { ...parsed.opts, skipHash: true }).finally(() => {
         suppressHashSync = false;
+        syncUrlHash();
       });
     });
 
     const initial = parseHashRoute();
     if (initial) {
-      await navigate(initial.view, { ...initial.opts, skipHash: true });
+      await navigate(initial.view, { ...initial.opts });
+      suppressHashSync = false;
+      syncUrlHash();
     } else {
-      await navigate("dashboard", { skipHash: true });
+      await navigate("source", { skipHash: true });
     }
   }
 

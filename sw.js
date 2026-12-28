@@ -4,7 +4,7 @@
  * /api/* 本地接口：直连网络，永不缓存。
  */
 const CACHE_PREFIX = "daoshengyi-studio-";
-const CACHE_NAME = "daoshengyi-studio-v7-29741a59c4c1cde9";
+const CACHE_NAME = "daoshengyi-studio-v7-e786c66bab716eca";
 const CORE_ASSETS = [
   "./",
   "./index.html",
@@ -44,7 +44,8 @@ const CORE_ASSETS = [
   "./assets/infographics/eia_01_seven_hj.webp",
   "./assets/infographics/eia_02_risk_models.webp",
   "./assets/infographics/water_01_a2o.webp",
-  "./assets/infographics/water_02_sp_process.webp"
+  "./assets/infographics/water_02_sp_process.webp",
+  "./slides/maogai_2023/d01_p001.webp"
 ];
 
 self.addEventListener("install", (event) => {
@@ -68,7 +69,7 @@ self.addEventListener("activate", (event) => {
 });
 
 function isStaticHeavyAsset(pathname) {
-  return pathname.includes("/vendor/") || pathname.includes("/assets/") || pathname.includes("/slides/");
+  return pathname.includes("/vendor/") || pathname.includes("/assets/") || pathname.includes("/slides/") || pathname.includes("/sources/");
 }
 
 async function fetchAndCache(request, cacheName) {
