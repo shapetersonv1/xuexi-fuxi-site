@@ -1142,6 +1142,17 @@ mark { background: var(--amber-soft); color: var(--amber); padding: 0 2px; borde
 .source-document h3 { margin:9px 0 7px; font-size:15px; line-height:1.45; }
 .source-document p { margin:0; color:var(--text-secondary); font-size:12.5px; line-height:1.65; }
 .source-document-meta { margin:12px 0; color:var(--text-muted); font-size:12px; }
+.source-document:has(.source-document-reader[open]) { grid-column:1 / -1; }
+.source-document-reader { margin-top:12px; border:1px solid var(--border); border-radius:10px; background:var(--bg); }
+.source-document-reader > summary { padding:11px 13px; cursor:pointer; color:var(--accent); font-weight:700; }
+.source-document-reader > .prose { max-height:70vh; overflow:auto; padding:0 18px 18px; line-height:1.75; }
+.source-document-reader > .prose table { display:block; max-width:100%; overflow-x:auto; }
+.source-page-badge { display:inline-flex; align-items:center; padding:6px 9px; border-radius:8px; background:var(--bg-subtle); color:var(--text-secondary); font-size:12px; white-space:nowrap; }
+.source-evidence-groups { display:grid; gap:10px; }
+.source-evidence-chapter { border:1px solid var(--border); border-radius:12px; background:var(--bg-elevated); overflow:hidden; }
+.source-evidence-chapter > summary { display:flex; justify-content:space-between; gap:12px; padding:13px 15px; cursor:pointer; font-weight:700; }
+.source-evidence-chapter > .source-evidence-list { padding:0 12px 12px; }
+.source-evidence-item:focus { outline:3px solid var(--accent); outline-offset:2px; }
 .source-chapter-pdfs { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
 .source-chapter-pdfs a { padding:4px 7px; border:1px solid var(--border); border-radius:6px; color:var(--accent); text-decoration:none; font-size:11px; }
 .source-chapter-pdfs a:hover { border-color:var(--accent); background:var(--accent-soft); }
@@ -1173,7 +1184,13 @@ mark { background: var(--amber-soft); color: var(--amber); padding: 0 2px; borde
 .source-transcription summary { cursor:pointer; color:var(--accent); font-weight:700; }
 .source-transcription .prose { margin-top:14px; max-height:600px; overflow:auto; }
 .source-evidence-list { display:grid; gap:8px; }
-.source-evidence-item { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--bg-elevated); }
+.source-evidence-item { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--bg-elevated); }
+.source-page-evidence { flex:0 0 100%; border-top:1px dashed var(--border); padding-top:8px; }
+.source-page-evidence > summary { cursor:pointer; color:var(--accent); font-size:12.5px; font-weight:700; }
+.source-page-evidence-body { display:grid; gap:10px; padding:10px 0 2px; }
+.source-page-evidence-body section { padding:10px 12px; border-left:3px solid var(--accent); background:var(--bg-subtle); }
+.source-page-evidence-body h4 { margin:0 0 6px; font-size:12.5px; }
+.source-page-evidence-body p { margin:0; color:var(--text-secondary); font-size:13px; line-height:1.75; white-space:normal; }
 .source-evidence-title { font-weight:650; line-height:1.5; }
 .source-evidence-item .muted { margin-top:4px; font-size:12px; line-height:1.5; }
 .source-evidence-actions { display:flex; flex:none; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
@@ -1223,6 +1240,24 @@ mark { background: var(--amber-soft); color: var(--amber); padding: 0 2px; borde
   .recall-card { padding:22px 18px; }
   .recall-card h2 { font-size:20px; }
   .mobile-tabbar { grid-template-columns:repeat(3,1fr) !important; }
+  /* 习题页先做题：保留三板块和答案边界，收起重复课程宣传与长卡片说明。 */
+  .core-practice-header { margin-bottom:10px; }
+  .core-practice-header .core-course-title-row { align-items:center; margin-bottom:8px; }
+  .core-practice-header .core-course-title-row h1 { font-size:20px; }
+  .core-practice-header .core-kicker, .core-practice-header .core-status,
+  .core-practice-header .core-chain-note, .core-practice-header .core-chain-tab small { display:none; }
+  .core-practice-header + .core-boundary { margin-bottom:10px; padding:8px 10px; font-size:11px; line-height:1.45; }
+  .core-practice-header + .core-boundary strong { display:inline; margin:0 5px 0 0; }
+  .practice-set-bar { display:flex; gap:8px; margin-bottom:10px; padding-bottom:4px; overflow-x:auto; scroll-snap-type:x proximity; }
+  .practice-set { flex:0 0 178px; min-height:0; padding:9px; scroll-snap-align:start; }
+  .practice-set small { display:none; }
+  .quiz-filter-card { margin-bottom:10px !important; padding:10px !important; gap:6px !important; }
+  .quiz-filter-primary { flex-direction:column; align-items:stretch !important; gap:6px !important; }
+  .quiz-chapter-filter, .quiz-filter-card > .quiz-status-filter { flex-wrap:nowrap; overflow-x:auto; padding-bottom:3px; scrollbar-width:thin; }
+  .quiz-chapter-filter .pill, .quiz-filter-card > .quiz-status-filter .pill { flex:none; }
+  .quiz-stats-group { width:100%; flex-wrap:nowrap; justify-content:space-between; }
+  .quiz-stats-group #quiz-stats-summary { font-size:11px !important; }
+  .quiz-stats-group .btn-ghost { flex:none; padding:5px 8px; font-size:11px; }
 }
 
 @media print {
@@ -1236,4 +1271,15 @@ mark { background: var(--amber-soft); color: var(--amber); padding: 0 2px; borde
   .prose thead { display: table-header-group; }
   .cloze-on strong, .cloze-on .katex { background: transparent !important; color: #000 !important; }
   .cloze-on .katex * { opacity: 1 !important; }
+}
+
+/* EIA_MOBILE_FLEX_CONTAINMENT: 横滑只发生在筛选条内部，不撑宽整页。 */
+@media (max-width: 760px) {
+  #practice-stage, #exam-stage, .practice-set-bar,
+  .quiz-filter-card, .quiz-filter-primary, .quiz-chapter-filter {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .quiz-filter-card, .quiz-filter-primary { width: 100%; box-sizing: border-box; }
+  .practice-set-bar, .quiz-chapter-filter { overflow-x: auto; overscroll-behavior-x: contain; }
 }
