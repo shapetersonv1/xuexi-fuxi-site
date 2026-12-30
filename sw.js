@@ -1,6 +1,6 @@
 /* 学习台三板块离线缓存：轻量核心包预缓存，重资源访问后缓存。 */
 const CACHE_PREFIX = "daoshengyi-learning-";
-const CACHE_NAME = "daoshengyi-learning-v1-535847edb775d9d2";
+const CACHE_NAME = "daoshengyi-learning-v1-b4b2eddc2fac4d0a";
 const CORE_ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
   "./assets/favicon.svg", "./assets/icon-192.png", "./assets/icon-512.png",
@@ -19,31 +19,47 @@ async function cacheJson(cache, url) {
   return response.json();
 }
 
+async function cacheRequests(cache, urls, limit = 4) {
+  const queue = [...new Set(urls)];
+  let cursor = 0;
+  async function worker() {
+    while (cursor < queue.length) {
+      const url = queue[cursor++];
+      await cache.add(new Request(url, { cache: "reload" }));
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, queue.length) }, () => worker()));
+}
+
+async function cacheCourseCore(cache, id) {
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("离线课程标识无效");
+  // 四科各由一个工作流处理，安装期动态请求最多约四条并发。
+  await cacheJson(cache, `./data/learn/${id}.json`);
+  const materials = await cacheJson(cache, `./data/materials/${id}/index.json`);
+  const selftest = await cacheJson(cache, `./data/selftest/${id}/index.json`);
+  const deferred = [];
+  const firstMaterial = materials.chapters?.[0];
+  if (firstMaterial?.url) {
+    const chapter = await cacheJson(cache, firstMaterial.url);
+    const image = chapter.docs?.[0]?.pages?.[0]?.img_url;
+    if (typeof image === "string" && image.startsWith("./")) deferred.push(image);
+  }
+  for (const set of selftest.sets || []) {
+    const first = set.chapters?.[0]?.url;
+    if (first) deferred.push(first);
+  }
+  return deferred;
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(CORE_ASSETS.map((url) => new Request(url, { cache: "reload" })));
+    await cacheRequests(cache, CORE_ASSETS);
     const manifest = await cacheJson(cache, "./data/learn/manifest.json");
     const ids = Array.isArray(manifest.core_ids) ? manifest.core_ids : [];
-    const deferred = [];
-    for (const id of ids) {
-      if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("离线课程标识无效");
-      await cacheJson(cache, `./data/learn/${id}.json`);
-      const materials = await cacheJson(cache, `./data/materials/${id}/index.json`);
-      const firstMaterial = materials.chapters?.[0];
-      if (firstMaterial?.url) {
-        const chapter = await cacheJson(cache, firstMaterial.url);
-        const image = chapter.docs?.[0]?.pages?.[0]?.img_url;
-        if (typeof image === "string" && image.startsWith("./")) deferred.push(image);
-      }
-      const selftest = await cacheJson(cache, `./data/selftest/${id}/index.json`);
-      for (const set of selftest.sets || []) {
-        const first = set.chapters?.[0]?.url;
-        if (first) deferred.push(first);
-      }
-    }
+    const nested = await Promise.all(ids.map((id) => cacheCourseCore(cache, id)));
     // 只预取各题集首个分片和每科首张页图；其余章、全文搜索、PDF均按需。
-    await cache.addAll([...new Set(deferred)].map((url) => new Request(url, { cache: "reload" })));
+    await cacheRequests(cache, nested.flat());
     await self.skipWaiting();
   })());
 });
@@ -99,19 +115,21 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.includes("/api/")) return;
-  const network = fetchAndCache(request);
   if (isStaticHeavyAsset(url.pathname)) {
-    event.waitUntil(network.then(() => undefined).catch(() => undefined));
-    event.respondWith(caches.match(request).then(async (cached) => {
-      const ranged = await cachedRangeResponse(request, cached);
-      return ranged || network;
-    }));
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const cached = await cache.match(request);
+      // 不可变重资源命中后不再同时发起网络请求；未命中才联网并写回当前缓存。
+      if (cached) return cachedRangeResponse(request, cached);
+      return fetchAndCache(request);
+    })());
     return;
   }
-  event.respondWith(network.catch(async () => {
-    const cached = await caches.match(request);
+  event.respondWith(fetchAndCache(request).catch(async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request);
     if (cached) return cached;
-    if (request.mode === "navigate") return caches.match("./index.html");
+    if (request.mode === "navigate") return cache.match("./index.html");
     return Response.error();
   }));
 });

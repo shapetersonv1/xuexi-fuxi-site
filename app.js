@@ -5,6 +5,8 @@
   "use strict";
 
   const STORAGE_KEY = "daoshengyi_three_learning_views_v1";
+  const RICH_TEXT_TIMEOUT_MS = 8000;
+  const SOURCE_IMAGE_IDLE_GRACE_MS = 8000;
   const NO_ANSWER_STATUSES = new Set([
     "textbook_question_no_published_answer",
     "no_fixed_answer",
@@ -116,6 +118,8 @@
     searchVisibleResults: [],
     selfRevealed: new Set(),
     mermaidPromise: null,
+    richTextPromise: null,
+    offlineWorkerScheduled: false,
     toastTimer: 0,
   };
 
@@ -240,10 +244,26 @@
     return coreIds()[0] || courseIds()[0] || "";
   }
 
+  function manifestCourse(courseId) {
+    return manifestReports().find((item) => item.course_id === courseId) || null;
+  }
+
+  function safeLearnDataFile(raw, courseId) {
+    if (!validId(courseId) || !manifestCourse(courseId)) throw new Error("课程数据路径无效");
+    const base = new URL("./data/learn/", document.baseURI);
+    const url = new URL(text(raw), document.baseURI);
+    if (url.origin !== base.origin || !url.href.startsWith(base.href) || !url.pathname.endsWith(".json")) {
+      throw new Error("课程文件越出学习数据目录，已拒绝加载");
+    }
+    return url.href;
+  }
+
   async function loadLearn(courseId) {
     if (!isKnownCourse(courseId)) throw new Error("课程不在学习清单中");
     return cached(state.cache.learn, courseId, async () => {
-      const data = await fetchJson(`./data/learn/${encodeURIComponent(courseId)}.json`);
+      // 新 manifest 直接声明 URL；旧 manifest 只回退到既有课程索引位置。
+      const raw = manifestCourse(courseId)?.learn_url || `./data/learn/${encodeURIComponent(courseId)}.json`;
+      const data = await fetchJson(safeLearnDataFile(raw, courseId));
       if (data?.course?.id !== courseId) throw new Error("课程数据标识不一致");
       state.courseData.set(courseId, data);
       renderCourseList();
@@ -252,9 +272,10 @@
   }
 
   async function loadMaterialIndex(courseId) {
-    const learn = await loadLearn(courseId);
+    if (!isKnownCourse(courseId)) throw new Error("课程不在学习清单中");
     return cached(state.cache.materialIndexes, courseId, async () => {
-      const raw = learn.materials_url || `./data/materials/${courseId}/index.json`;
+      // 索引不等待 learn；chapter URL 仍只能来自这份真实索引，不能预猜文档。
+      const raw = manifestCourse(courseId)?.materials_url || `./data/materials/${encodeURIComponent(courseId)}/index.json`;
       const data = await fetchJson(safeDataFile(raw, courseId, "materials"));
       if (data?.course_id !== courseId) throw new Error("资料索引与课程不匹配");
       return data;
@@ -273,9 +294,9 @@
   }
 
   async function loadSelfIndex(courseId) {
-    const learn = await loadLearn(courseId);
+    if (!isKnownCourse(courseId)) throw new Error("课程不在学习清单中");
     return cached(state.cache.selfIndexes, courseId, async () => {
-      const raw = learn.selftest_url || `./data/selftest/${courseId}/index.json`;
+      const raw = manifestCourse(courseId)?.selftest_url || `./data/selftest/${encodeURIComponent(courseId)}/index.json`;
       const data = await fetchJson(safeDataFile(raw, courseId, "selftest"));
       if (data?.course_id !== courseId) throw new Error("自测索引与课程不匹配");
       return data;
@@ -540,7 +561,20 @@
     updateNavigation(route);
     if (!options.quiet) showLoading(route.view === "source" ? "正在加载当前资料页…" : "正在打开当前学习内容…");
     try {
-      const learn = await loadLearn(route.courseId);
+      const needsRichText = route.view !== "source";
+      const richText = needsRichText ? loadRichText().catch((error) => {
+        console.warn("富文本引擎加载失败，保留安全纯文本", error);
+        return false;
+      }) : Promise.resolve(false);
+      let learn;
+      // 资料/自测索引不依赖 learn 内容，启动即并行请求；章节 URL 仍只取自真实索引。
+      if (route.view === "source") {
+        [learn] = await Promise.all([loadLearn(route.courseId), loadMaterialIndex(route.courseId)]);
+      } else if (route.practiceMode === "self") {
+        [learn] = await Promise.all([loadLearn(route.courseId), loadSelfIndex(route.courseId), richText]);
+      } else {
+        [learn] = await Promise.all([loadLearn(route.courseId), richText]);
+      }
       if (version !== state.renderVersion) return;
       let canonical;
       if (route.view === "source") canonical = await renderSource(route, learn, version);
@@ -549,6 +583,7 @@
       else canonical = renderPracticeTypes(route, learn);
       if (version !== state.renderVersion || !canonical) return;
       commitRoute(canonical);
+      void scheduleOfflineWorkerAfterFirstContent(canonical);
       if (route.recall) {
         $("review-article")?.classList.add("teach-hidden");
         const recallButton = $("recall-toggle");
@@ -627,6 +662,57 @@
       }
     }
     return template.content;
+  }
+
+  function loadScript(url, globalName) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        if (error) reject(error);
+        else resolve(window[globalName]);
+      };
+      const timer = window.setTimeout(() => {
+        script.remove();
+        finish(new Error(`脚本加载超时：${url}`));
+      }, 20000);
+      script.src = url;
+      script.async = true;
+      script.dataset.richTextLoader = globalName;
+      script.onload = () => finish(window[globalName] ? null : new Error(`脚本未提供预期能力：${globalName}`));
+      script.onerror = () => {
+        script.remove();
+        finish(new Error(`脚本加载失败：${url}`));
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function loadRichText() {
+    if (window.marked?.parse && window.renderMathInElement) return Promise.resolve(true);
+    if (state.richTextPromise) return state.richTextPromise;
+    if (!document.querySelector('link[data-rich-text-style="katex"]')) {
+      const style = document.createElement("link");
+      style.rel = "stylesheet";
+      style.href = "./vendor/katex/katex.min.css";
+      style.dataset.richTextStyle = "katex";
+      document.head.appendChild(style);
+    }
+    state.richTextPromise = (async () => {
+      const marked = loadScript("./vendor/marked.min.js", "marked");
+      const katex = loadScript("./vendor/katex/katex.min.js", "katex");
+      const autoRender = katex.then(() => loadScript("./vendor/katex/auto-render.min.js", "renderMathInElement"));
+      await Promise.all([marked, autoRender]);
+      if (!window.marked?.parse || !window.renderMathInElement) throw new Error("富文本引擎能力不完整");
+      return true;
+    })().catch((error) => {
+      state.richTextPromise = null;
+      throw error;
+    });
+    return state.richTextPromise;
   }
 
   function loadMermaid() {
@@ -878,7 +964,7 @@
 
   function highlightedPageText(rawValue, entries, selectedEvidenceId) {
     const raw = text(rawValue);
-    if (!raw) return { html: escapeHtml("当前页没有 OCR 文本，请查看页图。"), quoteCount: 0, selectedHasQuote: false };
+    if (!raw) return { html: escapeHtml("当前页没有可用文本，请查看页图。"), quoteCount: 0, selectedHasQuote: false };
     const ranges = [];
     for (const entry of entries) {
       for (const quote of list(entry.ref.quotes).filter(Boolean)) {
@@ -921,7 +1007,7 @@
     if (version !== state.renderVersion) return null;
     const { index, chapterMeta, chapter, doc, docMeta, page } = context;
     const courseId = route.courseId;
-    const header = `<header class="learning-header"><div><span class="eyebrow">01 · 资料</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>按章节、文档和物理页阅读。当前页图与 OCR 文本同屏显示，检索结果会回到原物理页。</p></div></header>`;
+    const header = `<header class="learning-header"><div><span class="eyebrow">01 · 资料</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>按章节、文档和物理页阅读。当前页图与原生文字／OCR 文本同屏显示，检索结果会回到原物理页。</p></div></header>`;
     if (!chapterMeta || !doc || !page) {
       dom.root.innerHTML = `${header}<div class="empty-state">当前课程暂无可阅读的资料页。</div>`;
       return { view: "source", courseId, chapterId: chapterMeta?.id || "", docKey: "", page: null };
@@ -944,8 +1030,8 @@
     const evidenceEntries = pageEvidenceEntries(learn, context);
     const highlighted = highlightedPageText(page.text || page.preview || "", evidenceEntries, route.evidenceId || "");
     const selectedEntry = evidenceEntries.find((entry) => entry.ref.id === route.evidenceId);
-    const evidenceNavigation = evidenceEntries.length ? `<div class="page-evidence-strip"><strong>本页 ${evidenceEntries.length} 条学习证据 · ${highlighted.quoteCount} 处 OCR 高亮</strong><div>${evidenceEntries.slice(0, 8).map((entry) => `<a class="${entry.ref.id === route.evidenceId ? "active" : ""}" href="${escapeHtml(evidenceOwnerHref(courseId, entry))}">${escapeHtml(entry.ownerType === "review_point" ? "复习点" : "例题")} · ${escapeHtml(plainSnippet(entry.owner.title || entry.owner.stem, 34))}</a>`).join("")}</div><small>高亮仅来自当前页 OCR 的逐字命中；页图保持原貌，公式、表格与关键数值仍应打开 PDF 复核。</small></div>` : "";
-    const selectedBoundary = selectedEntry && !highlighted.selectedHasQuote ? `<p class="evidence-page-only">已按真实页码定位这条证据；它没有可逐字核验的 OCR 高亮，因此不伪造标记。</p>` : "";
+    const evidenceNavigation = evidenceEntries.length ? `<div class="page-evidence-strip"><strong>本页 ${evidenceEntries.length} 条学习证据 · ${highlighted.quoteCount} 处页文本高亮</strong><div>${evidenceEntries.slice(0, 8).map((entry) => `<a class="${entry.ref.id === route.evidenceId ? "active" : ""}" href="${escapeHtml(evidenceOwnerHref(courseId, entry))}">${escapeHtml(entry.ownerType === "review_point" ? "复习点" : "例题")} · ${escapeHtml(plainSnippet(entry.owner.title || entry.owner.stem, 34))}</a>`).join("")}</div><small>高亮仅来自当前页原生文字或 OCR 的逐字命中；页图保持原貌，公式、表格与关键数值仍应打开 PDF 复核。</small></div>` : "";
+    const selectedBoundary = selectedEntry && !highlighted.selectedHasQuote ? `<p class="evidence-page-only">已按真实页码定位这条证据；它没有可逐字核验的页文本高亮，因此不伪造标记。</p>` : "";
 
     dom.root.innerHTML = `${header}
       <div class="workspace-grid">
@@ -1082,14 +1168,24 @@
     return primary ? legacyEvidencePage(primary) : legacyEvidencePage(evidence);
   }
 
+  function textbookProvenanceLabel(ref) {
+    const source = text(ref?.text_source);
+    const verification = text(ref?.verification || ref?.source_status);
+    const original = source.startsWith("original_pdf") || verification.startsWith("original_pdf");
+    const ocr = source.includes("ocr") || verification.includes("ocr");
+    if (original) return ocr ? "完整原PDF页图 OCR · 待目检" : "完整原PDF内嵌文字";
+    if (ocr || verification.includes("preview")) return "官方预览页图 OCR · 待目检";
+    return "教材页文本 · 待原页复核";
+  }
+
   function textbookEvidenceBlock(evidence, questionBound = false) {
     if (!evidence?.excerpt || !evidencePage(evidence)) return "";
-    const ocr = text(evidence.text_source).includes("ocr") || text(evidence.verification).includes("ocr");
-    const sourceLabel = ocr ? "官方预览页图 OCR · 待目检" : "官方预览文字 · 待原页复核";
+    const sourceLabel = textbookProvenanceLabel(evidence);
+    const original = sourceLabel.startsWith("完整原PDF");
     const printed = Number(evidence.printed_page);
     const pageLabel = `${Number.isInteger(printed) && printed > 0 ? `书内 p.${printed} · ` : ""}PDF 物理页 p.${evidencePage(evidence)}`;
     const methodLabel = evidence.match_method === "curated_multiple_exact_anchors" ? "人工摘要 · 多锚点逐页复核" : "多个独立短语精确匹配";
-    return `<aside class="textbook-evidence"><div class="evidence-heading"><strong>教材佐证</strong><span>${escapeHtml(sourceLabel)}</span></div><blockquote>${escapeHtml(evidence.excerpt)}</blockquote><p>${escapeHtml(evidence.source_title || "课程教材")} · ${escapeHtml(evidence.edition || "版本已核")}</p><p>${escapeHtml(pageLabel)} · ${escapeHtml(methodLabel)}</p><small>${questionBound ? "用于核对解析，不把教材未附答案题伪造成权威答案。" : "只支持当前知识点的对应内容，不代表整段课堂改写均已逐字核验。公开版不附全书。"}</small></aside>`;
+    return `<aside class="textbook-evidence"><div class="evidence-heading"><strong>教材佐证</strong><span>${escapeHtml(sourceLabel)}</span></div><blockquote>${escapeHtml(evidence.excerpt)}</blockquote><p>${escapeHtml(evidence.source_title || "课程教材")} · ${escapeHtml(evidence.edition || "版本已核")}</p><p>${escapeHtml(pageLabel)} · ${escapeHtml(methodLabel)}</p><small>${questionBound ? "用于核对解析，不把教材未附答案题伪造成权威答案。" : `只支持当前知识点的对应内容，不代表整段课堂改写均已逐字核验。${original ? "完整原PDF与页图可在资料页按物理页打开。" : "公开版不附旧预览来源的完整书籍。"}`}</small></aside>`;
   }
 
   function evidenceKindLabel(kind) {
@@ -1109,9 +1205,12 @@
     if (!pages.length && !spoken.length && !external.length) return "";
     const pageHtml = pages.map((ref) => {
       const quotes = list(ref.quotes).filter(Boolean);
+      const provenance = ref.kind === "textbook" ? textbookProvenanceLabel(ref) : "";
+      const quoteLabel = ref.quote_status === "exact_ocr_quote" && quotes.length ? "逐字高亮已核" : "页级定位 · 无逐字高亮";
       return `<article class="source-evidence-card ${ref.kind === "textbook" ? "textbook-source" : "teacher-source"}">
-        <div class="evidence-heading"><strong>${escapeHtml(evidenceKindLabel(ref.kind))}</strong><span>${escapeHtml(ref.quote_status === "exact_ocr_quote" && quotes.length ? "逐字高亮已核" : "页级定位 · 无逐字高亮")}</span></div>
+        <div class="evidence-heading"><strong>${escapeHtml(evidenceKindLabel(ref.kind))}</strong><span>${escapeHtml(quoteLabel)}</span></div>
         <p>${escapeHtml(ref.title || ref.pdf_name || ref.rel_dir || ref.doc_key || "课程资料")} · ${escapeHtml(evidencePageLabel(ref))}</p>
+        ${provenance ? `<p class="evidence-provenance">${escapeHtml(provenance)}</p>` : ""}
         ${quotes.length ? `<blockquote>${escapeHtml(quotes[0])}</blockquote>` : `<small>${escapeHtml(ref.note || "来源页码已经核验；未把不相符的文字硬标成原句。")}</small>`}
         <button type="button" class="btn-secondary evidence-route-button" data-evidence-route="${escapeHtml(ref.id)}">打开原页并定位重点</button>
       </article>`;
@@ -1928,13 +2027,40 @@
 
   function registerOfflineWorker() {
     if (!("serviceWorker" in navigator) || !/^https?:$/.test(window.location.protocol)) return;
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch((error) => {
-        console.warn("离线缓存未启用，联网学习不受影响", error);
-      });
-    }, { once: true });
+    navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch((error) => {
+      state.offlineWorkerScheduled = false;
+      console.warn("离线缓存未启用，联网学习不受影响", error);
+    });
   }
 
-  registerOfflineWorker();
+  async function scheduleOfflineWorkerAfterFirstContent(route) {
+    if (state.offlineWorkerScheduled || !("serviceWorker" in navigator) || !/^https?:$/.test(window.location.protocol)) return;
+    state.offlineWorkerScheduled = true;
+    // 离线安装让位给首个学习内容；资料首屏还须先给首图一次完成/失败的机会。
+    if (route?.view === "source") {
+      const image = $("source-page-image");
+      if (image && !image.complete) {
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 8000);
+          image.addEventListener("load", finish, { once: true });
+          image.addEventListener("error", finish, { once: true });
+        });
+      }
+      if (image?.complete && image.naturalWidth > 0 && typeof image.decode === "function") {
+        try { await image.decode(); } catch (_) { /* 首图失败不阻塞文本学习与离线安装。 */ }
+      }
+    }
+    const start = () => registerOfflineWorker();
+    if ("requestIdleCallback" in window) window.requestIdleCallback(start, { timeout: 1800 });
+    else window.setTimeout(start, 500);
+  }
+
   void boot();
 })();
