@@ -1,6 +1,6 @@
 /* 学习台三板块离线缓存：轻量核心包预缓存，重资源访问后缓存。 */
 const CACHE_PREFIX = "daoshengyi-learning-";
-const CACHE_NAME = "daoshengyi-learning-v1-49d02e1f84a6cc6e";
+const CACHE_NAME = "daoshengyi-learning-v1-2f322490e95bf01c";
 const CORE_ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
   "./assets/favicon.svg", "./assets/icon-192.png", "./assets/icon-512.png",

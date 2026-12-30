@@ -1,12 +1,14 @@
 {
   "schema_version": 2,
-  "release_id": "49d02e1f84a6cc6ee37cd0da99d239c539236df77f451ea620c0e514b1f27747",
+  "release_id": "2f322490e95bf01c3fa4a93dd3c6e40c5d3b89d518a534d1fb55a7d5e7e8815a",
   "manifest_sha256": "3e1b7e48555ffbed2cc4f80ed37c54d7992115be6713257e5243e781c54df75e",
   "hash_normalization": "text-newline-lf",
-  "created_at": "2026-12-30T19:20:30.590610+00:00",
+  "created_at": "2026-12-30T20:22:31.678597+00:00",
   "target": "shapetersonv1/xuexi-fuxi-site@main",
-  "base_commit": "3980d113d053de99493dd10f621d6eacb26ac551",
+  "base_commit": "a39f92cfcbadf7bc30636fedc5a14aa5eb923ab7",
   "deployment_mode": "non-force-preserve-history",
+  "public_package_source": "exact-accepted-snapshot",
+  "accepted_snapshot_sha256": "17127e1ee9b60daf4f7e07dd3cab88fa5475256915458e620233ce0e2b439e97",
   "public_copy_privacy": "direct contacts, personal identifiers and local source paths redacted",
   "payload_files": 3416,
   "payload_bytes": 600795461
