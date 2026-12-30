@@ -1,0 +1,37 @@
+name: Deploy accepted static site to Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the exact accepted static release
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Package static files without rebuilding content
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - name: Deploy the same artifact to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
