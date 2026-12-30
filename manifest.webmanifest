@@ -1,13 +1,13 @@
 {
-  "name": "道生一 · 四考动态复习指挥台（2026 秋）",
-  "short_name": "四考复习台",
-  "description": "教务考表驱动 · 26 天逐日任务 · 四科精华 / FSRS 闪卡 / 40 道压轴专训 / 100 分模考 / 错题日清",
+  "name": "学习台｜资料 · 复习点 · 习题",
+  "short_name": "学习台",
+  "description": "按章节读资料，一次理解一个知识点，按题型直接学习例题与解析。",
   "lang": "zh-CN",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "theme_color": "#1d6f5c",
-  "background_color": "#f6f2e9",
+  "theme_color": "#173f35",
+  "background_color": "#f6f7f4",
   "icons": [
     { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png" },

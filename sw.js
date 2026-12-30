@@ -1,58 +1,49 @@
-/* 道生一 · 四考动态复习学习台 V7 · Service Worker（PWA 离线缓存）
- * 核心应用/课程包：严格预缓存，安装不完整则不替换旧版本。
- * 课件原图等重资源：stale-while-revalidate，访问后离线可用，不强制预下载 83MB。
- * /api/* 本地接口：直连网络，永不缓存。
- */
-const CACHE_PREFIX = "daoshengyi-studio-";
-const CACHE_NAME = "daoshengyi-studio-v7-e63b4b21e2ccf893";
+/* 学习台三板块离线缓存：轻量核心包预缓存，重资源访问后缓存。 */
+const CACHE_PREFIX = "daoshengyi-learning-";
+const CACHE_NAME = "daoshengyi-learning-v1-535847edb775d9d2";
 const CORE_ASSETS = [
-  "./",
-  "./index.html",
-  "./styles.css",
-  "./dashboard.css",
-  "./dashboard.js",
-  "./progress.js",
-  "./app.js",
-  "./manifest.webmanifest",
-  "./assets/favicon.svg",
-  "./assets/icon-192.png",
-  "./assets/icon-512.png",
-  "./vendor/katex/katex.min.css",
-  "./vendor/katex/katex.min.js",
+  "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
+  "./assets/favicon.svg", "./assets/icon-192.png", "./assets/icon-512.png",
+  "./vendor/marked.min.js", "./vendor/katex/katex.min.css", "./vendor/katex/katex.min.js",
   "./vendor/katex/auto-render.min.js",
-  "./vendor/katex/fonts/KaTeX_Main-Regular.woff2",
-  "./vendor/katex/fonts/KaTeX_Main-Bold.woff2",
-  "./vendor/katex/fonts/KaTeX_Main-Italic.woff2",
-  "./vendor/katex/fonts/KaTeX_Math-Italic.woff2",
-  "./vendor/katex/fonts/KaTeX_Size1-Regular.woff2",
-  "./vendor/katex/fonts/KaTeX_Size2-Regular.woff2",
-  "./vendor/marked.min.js",
-  "./vendor/mermaid.min.js",
-  "./data/manifest.json",
-  "./data/search_index.json",
-  "./data/courses/ai_env_innovation.json",
-  "./data/courses/maogai_2023.json",
-  "./data/courses/eia.json",
-  "./data/courses/water_pollution.json",
-  "./data/courses/machine_learning.json",
-  "./data/courses/instrumental_analysis.json",
-  "./data/courses/situation_policy_e.json",
-  "./assets/infographics/aienv_01_physics_redlines.webp",
-  "./assets/infographics/aienv_02_cross_media.webp",
-  "./assets/infographics/maogai_01_timeline.webp",
-  "./assets/infographics/maogai_02_framework.webp",
-  "./assets/infographics/eia_01_seven_hj.webp",
-  "./assets/infographics/eia_02_risk_models.webp",
-  "./assets/infographics/water_01_a2o.webp",
-  "./assets/infographics/water_02_sp_process.webp",
-  "./slides/maogai_2023/d01_p001.webp"
+  "./vendor/katex/fonts/KaTeX_Main-Regular.woff2", "./vendor/katex/fonts/KaTeX_Main-Bold.woff2",
+  "./vendor/katex/fonts/KaTeX_Main-Italic.woff2", "./vendor/katex/fonts/KaTeX_Math-Italic.woff2",
+  "./vendor/katex/fonts/KaTeX_Size1-Regular.woff2", "./vendor/katex/fonts/KaTeX_Size2-Regular.woff2"
 ];
+
+async function cacheJson(cache, url) {
+  const request = new Request(url, { cache: "reload" });
+  const response = await fetch(request);
+  if (!response.ok) throw new Error(`离线核心资源缺失：${url} (${response.status})`);
+  await cache.put(request, response.clone());
+  return response.json();
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    // 不吞错：核心包缺任何一项都保持旧 SW/旧缓存，不制造“看似安装成功”的残缺离线版。
     await cache.addAll(CORE_ASSETS.map((url) => new Request(url, { cache: "reload" })));
+    const manifest = await cacheJson(cache, "./data/learn/manifest.json");
+    const ids = Array.isArray(manifest.core_ids) ? manifest.core_ids : [];
+    const deferred = [];
+    for (const id of ids) {
+      if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("离线课程标识无效");
+      await cacheJson(cache, `./data/learn/${id}.json`);
+      const materials = await cacheJson(cache, `./data/materials/${id}/index.json`);
+      const firstMaterial = materials.chapters?.[0];
+      if (firstMaterial?.url) {
+        const chapter = await cacheJson(cache, firstMaterial.url);
+        const image = chapter.docs?.[0]?.pages?.[0]?.img_url;
+        if (typeof image === "string" && image.startsWith("./")) deferred.push(image);
+      }
+      const selftest = await cacheJson(cache, `./data/selftest/${id}/index.json`);
+      for (const set of selftest.sets || []) {
+        const first = set.chapters?.[0]?.url;
+        if (first) deferred.push(first);
+      }
+    }
+    // 只预取各题集首个分片和每科首张页图；其余章、全文搜索、PDF均按需。
+    await cache.addAll([...new Set(deferred)].map((url) => new Request(url, { cache: "reload" })));
     await self.skipWaiting();
   })());
 });
@@ -60,23 +51,45 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    // Cache Storage 按 origin 共享：只能清理本应用旧版本，不能误删其他 Pages 项目。
-    await Promise.all(keys
-      .filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME)
-      .map((key) => caches.delete(key)));
+    await Promise.all(keys.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME).map((key) => caches.delete(key)));
+    // 不删除旧应用 daoshengyi-studio-* 之外的其他站点缓存；旧学习台缓存只在本应用新缓存就绪后清理。
+    await Promise.all(keys.filter((key) => key.startsWith("daoshengyi-studio-")).map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
 
 function isStaticHeavyAsset(pathname) {
-  return pathname.includes("/vendor/") || pathname.includes("/assets/") || pathname.includes("/slides/") || pathname.includes("/sources/");
+  return pathname.includes("/vendor/") || pathname.includes("/assets/") || pathname.includes("/slides/") || pathname.includes("/sources/") || pathname.includes("/media/");
 }
 
-async function fetchAndCache(request, cacheName) {
+async function cachedRangeResponse(request, cached) {
+  const range = request.headers.get("range");
+  if (!cached || !range || cached.status !== 200 || !new URL(request.url).pathname.includes("/media/")) return cached;
+  const match = /^bytes=(\d+)-(\d*)$/.exec(range);
+  if (!match) return cached;
+  const buffer = await cached.arrayBuffer();
+  const start = Number(match[1]);
+  const requestedEnd = match[2] ? Number(match[2]) : buffer.byteLength - 1;
+  const end = Math.min(requestedEnd, buffer.byteLength - 1);
+  if (start > end || start >= buffer.byteLength) {
+    return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${buffer.byteLength}` } });
+  }
+  const headers = new Headers(cached.headers);
+  headers.set("Content-Range", `bytes ${start}-${end}/${buffer.byteLength}`);
+  headers.set("Content-Length", String(end - start + 1));
+  headers.set("Accept-Ranges", "bytes");
+  return new Response(buffer.slice(start, end + 1), { status: 206, statusText: "Partial Content", headers });
+}
+
+async function fetchAndCache(request) {
   const response = await fetch(request);
-  if (response && response.ok) {
-    const cache = await caches.open(cacheName);
-    await cache.put(request, response.clone());
+  if (response.status === 200) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(request, response.clone());
+    } catch (_) {
+      // 配额不足不妨碍联网学习；安装阶段的预缓存仍会严格失败。
+    }
   }
   return response;
 }
@@ -86,15 +99,19 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.includes("/api/")) return;
-
-  const network = fetchAndCache(request, CACHE_NAME);
+  const network = fetchAndCache(request);
   if (isStaticHeavyAsset(url.pathname)) {
-    // 真正的 stale-while-revalidate：命中立即返回，后台更新；失败不影响旧缓存。
     event.waitUntil(network.then(() => undefined).catch(() => undefined));
-    event.respondWith(caches.match(request).then((cached) => cached || network));
+    event.respondWith(caches.match(request).then(async (cached) => {
+      const ranged = await cachedRangeResponse(request, cached);
+      return ranged || network;
+    }));
     return;
   }
-
-  // HTML/JS/CSS/JSON 网络优先，离线精确回退；缓存写入完成后再交付响应。
-  event.respondWith(network.catch(() => caches.match(request)));
+  event.respondWith(network.catch(async () => {
+    const cached = await caches.match(request);
+    if (cached) return cached;
+    if (request.mode === "navigate") return caches.match("./index.html");
+    return Response.error();
+  }));
 });

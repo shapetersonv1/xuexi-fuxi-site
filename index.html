@@ -1,186 +1,70 @@
-<!DOCTYPE html>
-<html lang="zh-CN" data-theme="warm" data-font="md">
+<!doctype html>
+<html lang="zh-CN">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#1d6f5c" />
-  <title>道生一 · 课程学习台（2026 秋）</title>
-  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
-  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
-  <link rel="stylesheet" href="./styles.css" />
-  <link rel="stylesheet" href="./dashboard.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#173f35">
+  <meta name="description" content="围绕资料、复习点和题型精讲组织的课程学习台。">
+  <title>学习台｜资料 · 复习点 · 习题</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./vendor/marked.min.js"></script>
+  <script defer src="./vendor/katex/katex.min.js"></script>
+  <script defer src="./vendor/katex/auto-render.min.js"></script>
+  <script defer src="./app.js"></script>
 </head>
 <body>
-  <div id="app" class="app-shell">
-    <!-- 左侧导航栏 -->
-    <aside class="sidebar" id="sidebar">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">道</div>
-        <div class="brand-text">
-          <div class="brand-title">课程学习台</div>
-          <div class="brand-sub">资料 · 复习点 · 习题</div>
-        </div>
-        <button class="icon-btn mobile-only" id="btn-close-sidebar" title="收起导航">✕</button>
+  <a class="skip-link" href="#view-root">跳到当前学习内容</a>
+  <div class="app-shell">
+    <aside class="app-sidebar" id="app-sidebar" aria-label="课程与主导航">
+      <div class="brand-block">
+        <div class="brand-mark" aria-hidden="true">学</div>
+        <div><strong>学习台</strong><span>读资料 · 懂知识 · 会解题</span></div>
       </div>
-
-      <nav class="nav-group" aria-label="课程三主链">
-        <button class="nav-item active" data-view="source"><span class="nav-icon">01</span><span>资料</span></button>
-        <button class="nav-item" data-view="review"><span class="nav-icon">02</span><span>复习点</span></button>
-        <button class="nav-item" data-view="practice"><span class="nav-icon">03</span><span>习题</span></button>
+      <nav class="primary-nav" aria-label="三个学习板块">
+        <button class="primary-nav-item" data-view="source" id="nav-source"><span class="nav-number">01</span><span><strong>资料</strong><small>按章节读当前页</small></span></button>
+        <button class="primary-nav-item" data-view="review" id="nav-review"><span class="nav-number">02</span><span><strong>复习点</strong><small>一次理解一个知识点</small></span></button>
+        <button class="primary-nav-item" data-view="practice" id="nav-practice"><span class="nav-number">03</span><span><strong>习题</strong><small>默认进入题型精讲</small></span></button>
       </nav>
-
-      <div class="sidebar-divider"></div>
-
-      <div class="course-list-header">
-        <span class="section-label">课程切换</span>
-        <span class="chip-mini" id="btn-toggle-semester" title="只显示四门当前考试课程">四考 (4)</span>
-      </div>
-      <div class="course-nav-list" id="sidebar-courses"></div>
-
-      <div class="sidebar-footer">
-        <div class="sync-status" id="sync-status">● 本地实时存档</div>
-        <button class="text-btn" id="btn-backup" title="导出或导入学习进度 JSON">备份 / 恢复</button>
-      </div>
+      <div class="sidebar-section-heading">当前学习课程</div>
+      <div class="course-list" id="course-list"></div>
+      <p class="sidebar-note">学习进度只保存在本机浏览器。原书、原音与个人作答不会上传。</p>
+      <div class="sidebar-foot"><span class="status-dot" aria-hidden="true"></span><span id="connection-status">正在准备学习数据</span></div>
     </aside>
 
-    <!-- 主内容区 -->
-    <div class="main-wrap">
-      <!-- 顶部极简功能条 -->
+    <main class="app-main">
       <header class="topbar">
-        <div class="topbar-left">
-          <button class="icon-btn mobile-only" id="btn-open-sidebar" title="展开菜单">☰</button>
-          <div class="breadcrumb" id="topbar-breadcrumb">资料 · 复习点 · 习题</div>
-        </div>
-
-        <div class="topbar-center">
-          <button class="search-trigger" id="btn-open-search" title="全库毫秒级搜索 (Ctrl+K)">
-            <span id="search-placeholder-text">🔍 搜索本源、复习点或习题...</span>
-            <kbd>Ctrl K</kbd>
-          </button>
-        </div>
-
-        <div class="topbar-right">
-          <button class="icon-btn compact-search-btn" id="btn-open-search-compact" title="全局搜索 (Ctrl+K)">🔍</button>
-          <!-- 轻量番茄专注钟 -->
-          <div class="pomo-pill auxiliary-ui" id="pomo-widget" title="辅助专注工具已退出主界面">
-            <button class="pomo-mode" id="btn-pomo-mode" title="切换 40m专注 / 5m回忆">专注</button>
-            <span class="pomo-time" id="pomo-display">40:00</span>
-            <button class="pomo-btn" id="btn-pomo-toggle" title="开始/暂停">▶</button>
-            <button class="pomo-btn" id="btn-pomo-reset" title="重置">↺</button>
-          </div>
-
-          <!-- 字号调节 -->
-          <div class="segmented" title="调节阅读字号">
-            <button data-font-btn="sm">A-</button>
-            <button data-font-btn="md" class="active">A</button>
-            <button data-font-btn="lg">A+</button>
-          </div>
-
-          <!-- 三套护眼主题 -->
-          <div class="segmented" title="切换护眼主题">
-            <button data-theme-btn="warm" class="active" title="护眼暖纸（推荐长时阅读）">暖纸</button>
-            <button data-theme-btn="light" title="清透日间">日间</button>
-            <button data-theme-btn="dark" title="深夜柔墨">柔暗</button>
-          </div>
-        </div>
+        <button class="icon-button mobile-menu-button" id="mobile-menu-button" aria-label="打开课程导航" aria-expanded="false">☰</button>
+        <div class="topbar-course" id="topbar-course">学习台</div>
+        <button class="search-button" id="search-button" aria-haspopup="dialog"><span aria-hidden="true">⌕</span><span>查资料或知识点</span><kbd>Ctrl K</kbd></button>
       </header>
-
-      <!-- 动态视图容器 -->
-      <main class="view-container" id="view-root">
-        <div class="loading-state">正在载入资料、复习点与习题...</div>
-      </main>
-    </div>
+      <div id="view-root" class="view-root" tabindex="-1" aria-live="polite"><div class="initial-loading">正在打开课程…</div></div>
+    </main>
   </div>
 
-  <div class="sidebar-scrim" id="sidebar-scrim" aria-hidden="true"></div>
-  <nav class="mobile-tabbar" aria-label="移动端三主链">
-    <button class="mobile-tab active" data-view="source"><span>01</span><span>本源</span></button>
-    <button class="mobile-tab" data-view="review"><span>02</span><span>复习点</span></button>
-    <button class="mobile-tab" data-view="practice"><span>03</span><span>习题</span></button>
+  <nav class="mobile-tabbar" aria-label="手机端三个学习板块">
+    <button data-view="source"><span aria-hidden="true">▤</span>资料</button>
+    <button data-view="review"><span aria-hidden="true">◎</span>复习点</button>
+    <button data-view="practice"><span aria-hidden="true">✎</span>习题</button>
   </nav>
+  <button class="sidebar-scrim" id="sidebar-scrim" aria-label="关闭课程导航" hidden></button>
 
-  <!-- 全局 Ctrl+K 聚光灯搜索模态框 -->
-  <div class="modal-backdrop hidden" id="search-modal" role="dialog" aria-modal="true" aria-label="全局检索">
-    <div class="spotlight-box">
-      <div class="spotlight-input-row">
-        <span class="spotlight-icon">🔍</span>
-        <input type="text" id="spotlight-input" placeholder="输入关键词：如 氧垂曲线、SVI、HJ 19-2022、Pipeline、SHAP、活的灵魂、四条红线..." autocomplete="off" />
-        <kbd>ESC</kbd>
-      </div>
-      <div class="spotlight-filters" id="spotlight-filters">
-        <button class="pill active" data-sf="all">全部</button>
-        <button class="pill" data-sf="source">资料</button>
-        <button class="pill" data-sf="review">复习点</button>
-        <button class="pill" data-sf="practice">习题</button>
-      </div>
-      <div class="spotlight-results" id="spotlight-results"></div>
-    </div>
-  </div>
-
-  <!-- 原图高清灯箱模态框 -->
-  <div class="modal-backdrop hidden" id="lightbox-modal" role="dialog" aria-modal="true" aria-label="课件原图预览">
-    <div class="lightbox-box">
-      <div class="lightbox-header">
-        <div class="lightbox-title" id="lightbox-title">课件原图</div>
-        <div class="lightbox-actions">
-          <button class="btn-ghost" id="lb-zoom" title="切换放大/适应窗口">🔍 放大</button>
-          <button class="btn-ghost" id="lb-prev">← 上一页</button>
-          <button class="btn-ghost" id="lb-next">下一页 →</button>
-          <button class="btn-ghost" id="lb-close">关闭 (ESC)</button>
-        </div>
-      </div>
-      <div class="lightbox-body">
-        <div class="lightbox-img-pane">
-          <img id="lightbox-img" src="" alt="课件幻灯片原图" />
-        </div>
-        <div class="lightbox-ocr-pane">
-          <div class="ocr-label">识别文本对照（可复制）</div>
-          <pre id="lightbox-ocr"></pre>
-        </div>
+  <dialog class="search-dialog" id="search-dialog" aria-labelledby="search-title">
+    <div class="search-dialog-head"><div><span class="eyebrow">按需检索</span><h2 id="search-title">找到要读、要复习的内容</h2></div><button class="icon-button" id="search-close" aria-label="关闭搜索">×</button></div>
+    <div class="search-controls">
+      <input id="search-input" type="search" autocomplete="off" placeholder="输入概念、题型或资料中的词" aria-label="搜索课程">
+      <div class="search-filter-row">
+        <select id="search-scope" aria-label="搜索范围"><option value="current">当前课程</option><option value="core">四门考试课</option></select>
+        <select id="search-kind" aria-label="搜索内容类型"><option value="all">全部内容</option><option value="source">资料原页</option><option value="review">复习点</option><option value="practice">题型与例题</option></select>
       </div>
     </div>
-  </div>
+    <div class="search-status" id="search-status">输入关键词后加载索引；打开首页不会下载全文 OCR。</div>
+    <div class="search-results" id="search-results"></div>
+  </dialog>
 
-  <!-- 进度备份/恢复与跨端同步模态框 -->
-  <div class="modal-backdrop hidden" id="backup-modal" role="dialog" aria-modal="true" aria-label="学习进度备份与跨端同步">
-    <div class="dialog-box">
-      <div class="dialog-header">
-        <h3>学习进度备份与跨端同步</h3>
-        <button class="icon-btn" id="btn-close-backup">✕</button>
-      </div>
-      <p class="muted" id="backup-mode-desc">习题作答、复习回忆和错题记录只保存在当前浏览器（本地运行模式下可同步到本地磁盘）。公开静态站不发布个人进度；需要迁移时可使用下方口令。</p>
-      <div class="sync-code-box">
-        <div class="sync-code-head">
-          <strong>🔗 跨端同步口令（明文编码，含完整学习记录）</strong>
-          <button class="chip-mini" id="btn-copy-sync-code">📋 生成并复制口令</button>
-        </div>
-        <textarea id="sync-code-input" rows="3" placeholder="点击右上角生成当前设备同步口令发给手机；或把另一台设备的同步口令粘贴到此处后点击「应用同步口令」..."></textarea>
-        <div style="display:flex;justify-content:flex-end;margin-top:8px">
-          <button class="btn-secondary" id="btn-apply-sync-code">📥 应用同步口令</button>
-        </div>
-      </div>
-      <div class="dialog-actions">
-        <button class="btn-primary" id="btn-export-json">⬇ 导出进度 JSON</button>
-        <label class="btn-secondary" for="input-import-json">⬆ 导入进度 JSON</label>
-        <input type="file" id="input-import-json" accept=".json" hidden />
-        <button class="btn-danger-outline" id="btn-reset-progress">清空全部进度</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 轻量 Toast 提示 -->
-  <div class="toast-container" id="toast-container"></div>
-
-  <!-- 本地离线依赖（零 CDN 依赖，断网可用） -->
-  <script src="./vendor/katex/katex.min.js"></script>
-  <script src="./vendor/katex/auto-render.min.js"></script>
-  <script src="./vendor/marked.min.js"></script>
-  <script src="./vendor/mermaid.min.js"></script>
-  <script src="./dashboard.js"></script>
-  <script src="./progress.js"></script>
-  <script src="./app.js"></script>
+  <dialog class="page-dialog" id="page-dialog"><button class="icon-button page-dialog-close" id="page-dialog-close" aria-label="关闭页图">×</button><img id="page-dialog-image" alt="放大的资料原页"></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
