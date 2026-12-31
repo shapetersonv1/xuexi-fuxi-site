@@ -76,6 +76,7 @@
   function defaultProgress() {
     return {
       version: 1,
+      updatedAt: "",
       lastHash: "",
       positions: blankDict(),
       reviewSeen: blankDict(),
@@ -85,6 +86,8 @@
         drafts: blankDict(),
         checks: blankDict(),
         saved: blankDict(),
+        answerTimes: blankDict(),
+        draftTimes: blankDict(),
       },
     };
   }
@@ -98,11 +101,12 @@
     return result;
   }
 
-  function loadProgress() {
+  function loadProgress(input) {
     const fallback = defaultProgress();
     try {
-      const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+      const raw = input === undefined ? JSON.parse(localStorage.getItem(STORAGE_KEY) || "null") : input;
       if (!raw || typeof raw !== "object") return fallback;
+      fallback.updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt.slice(0, 80) : "";
       fallback.lastHash = typeof raw.lastHash === "string" ? raw.lastHash.slice(0, 4000) : "";
       fallback.positions = safeDict(raw.positions);
       fallback.reviewSeen = safeDict(raw.reviewSeen);
@@ -111,6 +115,8 @@
       fallback.selftest.drafts = safeDict(raw.selftest?.drafts);
       fallback.selftest.checks = safeDict(raw.selftest?.checks);
       fallback.selftest.saved = safeDict(raw.selftest?.saved);
+      fallback.selftest.answerTimes = safeDict(raw.selftest?.answerTimes);
+      fallback.selftest.draftTimes = safeDict(raw.selftest?.draftTimes);
       return fallback;
     } catch (_) {
       return fallback;
@@ -135,15 +141,21 @@
     searchTimer: 0,
     searchVisibleResults: [],
     selfRevealed: new Set(),
+    loopStore: null,
+    loopConfig: null,
+    currentSelfTest: null,
+    selfTestData: null,
     mermaidPromise: null,
     richTextPromise: null,
     offlineWorkerScheduled: false,
     toastTimer: 0,
   };
 
-  function saveProgress() {
+  function saveProgress(options) {
     try {
+      state.progress.updatedAt = new Date().toISOString();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state.progress));
+      if (!options || options.sync !== false) state.loopStore?.queueSync();
     } catch (_) {
       // 隐私模式或存储配额不足时仍可学习，不将作答转传 anywhere。
     }
@@ -362,10 +374,13 @@
   function updateConnectionStatus() {
     if (!dom.status) return;
     const offline = navigator.onLine === false;
+    const persistence = state.loopStore?.server?.available ? "本机磁盘合并" : "仅本浏览器记录";
     dom.status.textContent = state.manifest
-      ? `${offline ? "当前离线 · " : ""}本地进度，不上传作答`
+      ? `${offline ? "当前离线 · " : ""}${persistence} · 不发送到公网`
       : "正在准备学习数据";
     document.querySelector(".status-dot")?.classList.toggle("offline", offline);
+    const boundaryStatus = document.querySelector(".loop-boundary span");
+    if (boundaryStatus && state.loopStore) boundaryStatus.textContent = state.loopStore.server.status;
   }
 
   function isOfficialPublicSite() {
@@ -417,7 +432,9 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    dom.topbarCourse.textContent = `${courseLabel(route.courseId)} · ${{ source: "资料", review: "复习点", practice: "习题" }[route.view]}`;
+    const viewNames = { dashboard: "今日", source: "资料", review: "复习点", practice: "习题", wrongbook: "错题再测", session: "限时训练" };
+    const course = route.courseId ? courseLabel(route.courseId) : "四科学习控制";
+    dom.topbarCourse.textContent = `${course} · ${viewNames[route.view] || "学习"}`;
     renderCourseList();
   }
 
@@ -440,6 +457,13 @@
     const parts = raw.split("/").map(decodePart);
     const view = parts[0];
     const courseId = parts[1] || "";
+    if (view === "dashboard") return { view, courseId: "" };
+    if (view === "wrongbook") return { view, courseId };
+    if (view === "session") {
+      const sessionKind = parts[1] || "";
+      if (!["diagnostic", "mock", "retest"].includes(sessionKind)) return null;
+      return { view, sessionKind, courseId: parts[2] || "" };
+    }
     if (!["source", "review", "practice"].includes(view)) return null;
 
     if (view === "source") {
@@ -470,11 +494,13 @@
     }
 
     if (view === "review") {
+      const queued = parts[2] === "queue";
       return {
         view,
         courseId,
-        pointId: parts[2] === "point" ? parts[3] || "" : "",
+        pointId: queued ? parts[4] || "" : parts[2] === "point" ? parts[3] || "" : "",
         recall: parts[2] === "recall",
+        reviewQueue: queued ? parts[3] || "" : "",
       };
     }
 
@@ -513,7 +539,11 @@
 
   function routeHash(route) {
     const course = encodeURIComponent(route.courseId || defaultCourseId());
+    if (route.view === "dashboard") return "#dashboard";
+    if (route.view === "wrongbook") return `#wrongbook${route.courseId ? `/${encodeURIComponent(route.courseId)}` : ""}`;
+    if (route.view === "session") return `#session/${encodeURIComponent(route.sessionKind || "diagnostic")}/${course}`;
     if (route.view === "review") {
+      if (route.reviewQueue) return `#review/${course}/queue/${encodeURIComponent(route.reviewQueue)}${route.pointId ? `/${encodeURIComponent(route.pointId)}` : ""}`;
       return `#review/${course}${route.pointId ? `/point/${encodeURIComponent(route.pointId)}` : ""}`;
     }
     if (route.view === "practice") {
@@ -539,6 +569,8 @@
   }
 
   function defaultRoute(view, courseId = defaultCourseId()) {
+    if (view === "dashboard") return { view, courseId: "" };
+    if (view === "wrongbook") return { view, courseId };
     if (view === "review") return { view, courseId, pointId: "" };
     if (view === "practice") return { view, courseId, practiceMode: "types", typeId: "", questionId: "" };
     return { view: "source", courseId, chapterId: "", docKey: "", page: null };
@@ -553,6 +585,10 @@
 
   function goView(view) {
     const courseId = state.route?.courseId || defaultCourseId();
+    if (["dashboard", "wrongbook"].includes(view)) {
+      go(defaultRoute(view, courseId));
+      return;
+    }
     const positionKey = view === "practice" ? "practice" : view;
     const remembered = parseHash(state.progress.positions[courseId]?.[positionKey] || "");
     if (remembered?.view === view && remembered.courseId === courseId) {
@@ -583,10 +619,12 @@
     const hash = routeHash(route);
     if (window.location.hash !== hash) window.history.replaceState(null, "", hash);
     state.progress.lastHash = hash;
-    const positions = safeDict(state.progress.positions[route.courseId]);
-    const key = route.view === "practice" ? (route.practiceMode === "self" ? "self" : "practice") : route.view;
-    positions[key] = hash;
-    state.progress.positions[route.courseId] = positions;
+    if (route.courseId) {
+      const positions = safeDict(state.progress.positions[route.courseId]);
+      const key = route.view === "practice" ? (route.practiceMode === "self" ? "self" : "practice") : route.view;
+      positions[key] = hash;
+      state.progress.positions[route.courseId] = positions;
+    }
     saveProgress();
     updateNavigation(route);
   }
@@ -603,11 +641,34 @@
     });
   }
 
+  function loopContext() {
+    return {
+      state: () => state,
+      manifestCourse,
+      coreIds,
+      escapeHtml,
+      toast,
+      refresh: () => renderCurrentRoute({ quiet: true }),
+      loadSelfTestIndex: loadSelfIndex,
+      loadSelfTest: async (courseId, setMode, chapterId) => {
+        const index = await loadSelfIndex(courseId);
+        const set = list(index.sets).find((item) => text(item.mode || item.id) === text(setMode));
+        if (!set) throw new Error("原题集已不在当前发布清单中");
+        const chapterMeta = list(set.chapters).find((item) => item.id === chapterId);
+        if (!chapterMeta) throw new Error("原题章节已不在当前发布清单中");
+        return loadSelfChapter(courseId, set, chapterMeta);
+      },
+      // 填空题可能存在多个等价表述；没有课程专用判定器时不冒充自动评分。
+      gradeBlank: () => null,
+    };
+  }
+
   async function renderCurrentRoute(options = {}) {
-    if (!state.manifest) return;
+    if (!state.manifest || !state.loopStore || !window.StudyLoopUI) return;
     const version = ++state.renderVersion;
-    let route = parseHash() || defaultRoute("source");
-    if (!isKnownCourse(route.courseId)) {
+    let route = parseHash() || defaultRoute("dashboard", "");
+    const courseRequired = !["dashboard", "wrongbook"].includes(route.view);
+    if (courseRequired && !isKnownCourse(route.courseId)) {
       route = defaultRoute(route.view, defaultCourseId());
       window.history.replaceState(null, "", routeHash(route));
     }
@@ -615,7 +676,7 @@
     updateNavigation(route);
     if (!options.quiet) showLoading(route.view === "source" ? "正在加载当前资料页…" : "正在打开当前学习内容…");
     try {
-      const needsRichText = route.view !== "source";
+      const needsRichText = !["source", "dashboard", "wrongbook", "session"].includes(route.view);
       const richText = needsRichText ? loadRichText().catch((error) => {
         console.warn("富文本引擎加载失败，保留安全纯文本", error);
         return false;
@@ -624,19 +685,30 @@
       // 资料/自测索引不依赖 learn 内容，启动即并行请求；章节 URL 仍只取自真实索引。
       if (route.view === "source") {
         [learn] = await Promise.all([loadLearn(route.courseId), loadMaterialIndex(route.courseId)]);
-      } else if (route.practiceMode === "self") {
+      } else if (route.view === "practice" && route.practiceMode === "self") {
         [learn] = await Promise.all([loadLearn(route.courseId), loadSelfIndex(route.courseId), richText]);
-      } else {
+      } else if (["source", "review", "practice"].includes(route.view)) {
         [learn] = await Promise.all([loadLearn(route.courseId), richText]);
       }
       if (version !== state.renderVersion) return;
       let canonical;
-      if (route.view === "source") canonical = await renderSource(route, learn, version);
+      if (route.view === "dashboard") {
+        dom.root.innerHTML = window.StudyLoopUI.renderDashboard();
+        canonical = route;
+      } else if (route.view === "wrongbook") {
+        dom.root.innerHTML = window.StudyLoopUI.renderWrongbook(route.courseId || "");
+        canonical = route;
+      } else if (route.view === "session") {
+        dom.root.innerHTML = window.StudyLoopUI.renderSession(route);
+        canonical = route;
+      }
+      else if (route.view === "source") canonical = await renderSource(route, learn, version);
       else if (route.view === "review") canonical = renderReview(route, learn);
       else if (route.practiceMode === "self") canonical = await renderSelfTest(route, learn, version);
       else canonical = renderPracticeTypes(route, learn);
       if (version !== state.renderVersion || !canonical) return;
       commitRoute(canonical);
+      window.StudyLoopUI.afterRender(canonical);
       void scheduleOfflineWorkerAfterFirstContent(canonical);
       if (route.recall) {
         $("review-article")?.classList.add("teach-hidden");
@@ -1042,6 +1114,37 @@
     return { html, original, count: records.length };
   }
 
+  function renderTextbookShelf(index, learn, currentChapterId) {
+    const books = list(index.textbooks);
+    if (!books.length) return { html: "", hasOriginal: false };
+    const html = books.map((book) => {
+      const chapters = list(book.chapters).slice().sort((a, b) => Number(a.physical_start) - Number(b.physical_start));
+      const first = chapters[0];
+      if (!first) return "";
+      const coverage = book.coverage || {};
+      const learningBook = list(learn.textbooks).find((item) => item.source_id === book.source_id) || {};
+      const pdf = fullPdfHref(book.source_pdf_url);
+      const readRoute = routeHash({ view: "source", courseId: index.course_id, chapterId: first.chapter_id, docKey: first.doc_key, page: first.physical_start });
+      const chapterLinks = chapters.map((chapter) => {
+        const href = routeHash({ view: "source", courseId: index.course_id, chapterId: chapter.chapter_id, docKey: chapter.doc_key, page: chapter.physical_start });
+        const printed = chapter.printed_start != null && chapter.printed_end != null ? `书内 p.${chapter.printed_start}–${chapter.printed_end} · ` : "";
+        return `<a class="textbook-chapter-link ${chapter.chapter_id === currentChapterId ? "active" : ""}" data-book-doc="${escapeHtml(chapter.doc_key)}" data-book-page-start="${chapter.physical_start}" data-book-page-end="${chapter.physical_end}" href="${escapeHtml(href)}"><span>${escapeHtml(chapter.title)}</span><small>${printed}PDF p.${chapter.physical_start}–${chapter.physical_end} · ${chapter.page_count} 页</small></a>`;
+      }).join("");
+      const textStatus = Number(book.ocr_pages || 0) > 0
+        ? `原生文字 ${book.native_text_pages || 0} 页 · OCR ${book.ocr_pages} 页（逐条引用仍待目检）`
+        : `原生文字 ${book.native_text_pages || 0} 页 · 无文字层页保留页图／PDF`;
+      const evidenceStatus = `教材逐条佐证：复习点 ${learningBook.review_evidence_count || 0}/${list(learn.review_points).length} · 精讲题 ${learningBook.question_evidence_count || 0}/${list(learn.questions).length}`;
+      return `<section class="textbook-shelf" data-textbook-source="${escapeHtml(book.source_id)}">
+        <div class="textbook-shelf-heading"><div><span class="eyebrow">课程指定原书 · ${coverage.complete ? "全书页数据已接入" : "页数据覆盖待补"}</span><h2>${escapeHtml(book.title)}</h2><p>${escapeHtml([book.authors, book.edition, book.isbn ? `ISBN ${book.isbn}` : ""].filter(Boolean).join(" · "))}</p></div><div class="textbook-shelf-actions"><a class="btn-ghost" href="${escapeHtml(readRoute)}">从原书第 1 个物理页阅读</a>${pdf ? `<a class="btn-primary original-textbook-pdf-link" href="${escapeHtml(pdf)}" target="_blank" rel="noopener noreferrer">完整原书 PDF ↗</a>` : ""}</div></div>
+        <div class="textbook-coverage" aria-label="原书接入覆盖"><span><strong>${coverage.unique_physical_pages || 0}/${book.physical_pages}</strong> 物理页记录</span><span><strong>${coverage.image_pages || 0}/${book.physical_pages}</strong> 页图</span><span><strong>${coverage.searchable_pages || 0}</strong> 页可全文检索</span><span><strong>${chapters.filter((chapter) => chapter.role === "chapter").length}</strong> 正文章目录</span></div>
+        <p class="textbook-source-status">${escapeHtml(textStatus)}。${book.no_text_detected_pages ? `另有 ${book.no_text_detected_pages} 个已复核空白页。` : ""}</p>
+        <p class="textbook-evidence-boundary">${escapeHtml(evidenceStatus)}。全书可阅读不等于每条复习点已有教材证据；未逐字核验的引用仍只保留真实页级定位。</p>
+        <details class="textbook-toc" id="textbook-toc"><summary><strong>全书章节目录与页码</strong><span>${chapters.length} 个连续分段 · 点击展开</span></summary><div class="textbook-toc-grid">${chapterLinks}</div></details>
+      </section>`;
+    }).join("");
+    return { html, hasOriginal: true };
+  }
+
   function pageEvidenceEntries(learn, context) {
     const { chapterMeta, doc, docMeta, page } = context;
     const entries = [];
@@ -1123,7 +1226,8 @@
     const pdf = sourcePdfInfo(context);
     const pdfLink = pdfHref(pdf);
     const pdfLibrary = renderPdfLibrary(context);
-    const originalBookLink = pdfLibrary.original
+    const textbookShelf = renderTextbookShelf(index, learn, chapterMeta.id);
+    const originalBookLink = !textbookShelf.hasOriginal && pdfLibrary.original
       ? `<a class="btn-primary original-textbook-pdf-link" href="${escapeHtml(pdfLibrary.original.href)}" target="_blank" rel="noopener noreferrer">完整原书 PDF ↗</a>`
       : "";
     const chapterButtons = index.chapters.map((item) => {
@@ -1147,7 +1251,7 @@
           <select class="mobile-select" id="source-chapter-select" aria-label="切换资料章节">${chapterOptions}</select>
         </aside>
         <section class="learning-stage">
-          <div class="stage-heading-row"><div class="stage-heading"><span class="eyebrow">当前章节</span><h2>${escapeHtml(chapter.title || chapterMeta.title)}</h2><p>本章 ${pdfLibrary.count} 份 PDF 原件，只载入当前章 JSON。</p></div><div class="source-heading-actions">${originalBookLink}</div></div>
+          ${textbookShelf.html || `<div class="stage-heading-row"><div class="stage-heading"><span class="eyebrow">当前章节</span><h2>${escapeHtml(chapter.title || chapterMeta.title)}</h2><p>本章 ${pdfLibrary.count} 份 PDF 原件，只载入当前章 JSON。</p></div><div class="source-heading-actions">${originalBookLink}</div></div>`}
           <div class="document-picker">
             <label>当前文档<select id="source-doc-select">${docOptions}</select></label>
             <div class="document-pdf-action"><span class="document-meta">${escapeHtml(docMeta.page_count || pages.length)} 页 · 当前物理页 p.${escapeHtml(page.index)}</span>${pdfLink ? `<a class="btn-primary source-pdf-deep-link" href="${escapeHtml(pdfLink)}" target="_blank" rel="noopener noreferrer">当前页定位 PDF · 第 ${pdf.page} 页 ↗</a>` : `<button class="btn-secondary source-pdf-deep-link" disabled title="${escapeHtml(pdf.reason)}">当前页 PDF 不可定位</button>`}</div>
@@ -1330,6 +1434,7 @@
         <p>${escapeHtml(ref.title || ref.pdf_name || ref.rel_dir || ref.doc_key || "课程资料")} · ${escapeHtml(evidencePageLabel(ref))}</p>
         ${provenance ? `<p class="evidence-provenance">${escapeHtml(provenance)}</p>` : ""}
         ${quotes.length ? `<blockquote>${escapeHtml(quotes[0])}</blockquote>` : `<small>${escapeHtml(ref.note || "来源页码已经核验；未把不相符的文字硬标成原句。")}</small>`}
+        ${ref.kind === "textbook" && ["answer_evidence", "concept_support"].includes(ref.role) ? `<small>仅支持相关解析概念，不证明整道情境题出自教材，也不生成权威答案。</small>` : ""}
         <div class="evidence-card-actions">
           <button type="button" class="btn-secondary evidence-route-button" data-evidence-route="${escapeHtml(ref.id)}">打开原页并定位重点</button>
           ${pdfLink ? `<a class="btn-ghost evidence-pdf-link" href="${escapeHtml(pdfLink)}" target="_blank" rel="noopener noreferrer">直接打开 PDF · 第 ${pdfPage} 页</a>` : ""}
@@ -1445,11 +1550,13 @@
   }
 
   function renderReview(route, learn) {
-    const points = list(learn.review_points).filter((point) => point?.id);
+    const allPoints = list(learn.review_points).filter((point) => point?.id);
     const courseId = route.courseId;
+    state.courseData.set(courseId, { points: allPoints, learn });
+    const points = window.StudyLoopUI.filterReviewPoints(courseId, allPoints, route.reviewQueue || "");
     const header = `<header class="learning-header"><div><span class="eyebrow">02 · 复习点</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>${escapeHtml(learn.headline || "一次理解一个复习点，再迁移到关联例题。")}</p></div></header>`;
     if (!points.length) {
-      dom.root.innerHTML = `${header}<div class="empty-state">当前课程没有已构建的复习点。可到资料原页阅读，或进入题型精讲。</div><div class="context-actions"><a class="btn-secondary" href="${escapeHtml(routeHash(defaultRoute("source", courseId)))}">去资料</a><a class="btn-primary" href="${escapeHtml(routeHash(defaultRoute("practice", courseId)))}">去习题</a></div>`;
+      dom.root.innerHTML = `${header}<div class="empty-state">${route.reviewQueue ? "当前队列没有待复习点；这不等于全科掌握。可回今日选择诊断、迁移练习或错题再测。" : "当前课程没有已构建的复习点。可到资料原页阅读，或进入题型精讲。"}</div><div class="context-actions"><a class="btn-secondary" href="#dashboard">回今日</a><a class="btn-secondary" href="${escapeHtml(routeHash(defaultRoute("source", courseId)))}">去资料</a><a class="btn-primary" href="${escapeHtml(routeHash(defaultRoute("practice", courseId)))}">去习题</a></div>`;
       return { view: "review", courseId, pointId: "" };
     }
 
@@ -1476,7 +1583,7 @@
       return `<a class="chapter-button ${item.id === chapterId ? "active" : ""}" href="${escapeHtml(routeHash({ view: "review", courseId, pointId: first.id }))}">${escapeHtml(item.title)}<small>${points.filter((candidate) => text(candidate.chapter_id || "other") === item.id).length} 个复习点</small></a>`;
     }).join("");
     const chapterOptions = chapters.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === chapterId ? "selected" : ""}>${escapeHtml(item.title)}</option>`).join("");
-    const pointLinks = chapterPoints.map((item) => `<a class="point-button ${item.id === point.id ? "active" : ""}" href="${escapeHtml(routeHash({ view: "review", courseId, pointId: item.id }))}">${escapeHtml(item.title)}<small>${state.progress.reviewSeen[`${courseId}/${item.id}`] ? "已阅读" : "未阅读"}</small></a>`).join("");
+    const pointLinks = chapterPoints.map((item) => `<a class="point-button ${item.id === point.id ? "active" : ""}" href="${escapeHtml(window.StudyLoopUI.reviewPointRoute(courseId, item.id))}">${escapeHtml(item.title)}<small>${state.progress.reviewSeen[`${courseId}/${item.id}`] ? "已阅读" : "未阅读"}</small></a>`).join("");
     const steps = list(profile?.steps);
     const primarySource = primarySourceRef(point);
     const sourceAvailable = Boolean(primarySource);
@@ -1501,9 +1608,10 @@
             <section class="lesson-section teach-content"><h3><span class="section-index">02</span>怎么理解</h3>${profile ? `<p class="muted">${escapeHtml(profile.description || profile.short || "")}</p>${steps.length ? `<ol class="method-list">${steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : `<div class="note-box">当前题型配置没有提供理解步骤，不另行编造。</div>`}` : `<div class="note-box">当前复习点没有可靠的 type_profiles 配置，不另行编造理解步骤。</div>`}</section>
             <section class="lesson-section teach-content"><h3><span class="section-index">03</span>明确存在的易错边界</h3>${point.pitfalls_md ? `<div class="pitfall-box prose" id="review-pitfalls"></div>` : `<div class="note-box">本源内容没有单独标注明确的易错或边界段落，因此这里不额外推断易错点。</div>`}</section>
             <section class="lesson-section"><h3><span class="section-index">04</span>关联题型与例题</h3>${profile ? `<p>理解迁移题型：<strong>${escapeHtml(profile.title || point.type_id)}</strong></p>` : ""}${related.length ? `<div class="context-actions">${related.map((question) => `<a class="knowledge-link" href="${escapeHtml(routeHash({ view: "practice", courseId, practiceMode: "types", typeId: question.type_id, questionId: question.id }))}">${escapeHtml(question.source_label || KIND_LABELS[question.kind] || "例题")} · ${escapeHtml(plainSnippet(question.stem, 48))}</a>`).join("")}</div>` : `<p class="mapping-note">当前复习点没有可靠关联的精讲例题，暂不强行配对。</p>`}</section>
+            <div id="review-rating">${window.StudyLoopUI.reviewControls(point, true)}</div>
             <div class="lesson-actions">
-              ${previous ? `<a class="btn-ghost" href="${escapeHtml(routeHash({ view: "review", courseId, pointId: previous.id }))}">← 上一个复习点</a>` : `<button class="btn-ghost" disabled>← 上一个复习点</button>`}
-              ${next ? `<a class="btn-ghost" href="${escapeHtml(routeHash({ view: "review", courseId, pointId: next.id }))}">下一个复习点 →</a>` : `<button class="btn-ghost" disabled>下一个复习点 →</button>`}
+              ${previous ? `<a class="btn-ghost" href="${escapeHtml(window.StudyLoopUI.reviewPointRoute(courseId, previous.id))}">← 上一个复习点</a>` : `<button class="btn-ghost" disabled>← 上一个复习点</button>`}
+              ${next ? `<a class="btn-ghost" href="${escapeHtml(window.StudyLoopUI.reviewPointRoute(courseId, next.id))}">下一个复习点 →</a>` : `<button class="btn-ghost" disabled>下一个复习点 →</button>`}
               ${sourceAvailable ? `<button type="button" class="btn-secondary" id="review-source-button">回${escapeHtml(evidenceKindLabel(primarySource.kind))} · ${escapeHtml(evidencePageLabel(primarySource))}</button>` : ""}
             </div>
           </article>
@@ -1517,12 +1625,20 @@
       const first = points.find((candidate) => text(candidate.chapter_id || "other") === event.target.value);
       if (first) go({ view: "review", courseId, pointId: first.id });
     });
-    $("review-point-select")?.addEventListener("change", (event) => go({ view: "review", courseId, pointId: event.target.value }));
+    $("review-point-select")?.addEventListener("change", (event) => go(window.StudyLoopUI.reviewPointRoute(courseId, event.target.value)));
     $("recall-toggle")?.addEventListener("click", (event) => {
       const article = $("review-article");
       const hidden = article.classList.toggle("teach-hidden");
       event.currentTarget.textContent = hidden ? "显示讲解，核对自忆" : "遮挡讲解，先自忆";
       event.currentTarget.setAttribute("aria-pressed", String(hidden));
+      const rating = $("review-rating");
+      if (rating) rating.innerHTML = window.StudyLoopUI.reviewControls(point, hidden);
+      state.loopStore.appendEvent({
+        id: `review-${hidden ? "recall" : "reveal"}:${courseId}:${point.id}:${Date.now()}`,
+        at: new Date().toISOString(), type: hidden ? "recall_started" : "answer_revealed",
+        courseId, itemId: point.id, itemType: "review_point",
+        detail: `${point.tier || point.source_kind || "unknown"}/${point.answer_status || "unknown"}`,
+      });
       if (hidden) {
         document.querySelectorAll("audio").forEach((audio) => audio.pause());
         state.progress.recalled[seenKey] = Date.now();
@@ -1530,7 +1646,7 @@
       }
     });
     if (sourceAvailable) $("review-source-button")?.addEventListener("click", () => renderReviewSource(point));
-    return { view: "review", courseId, pointId: point.id };
+    return { view: "review", courseId, pointId: point.id, reviewQueue: route.reviewQueue || "" };
   }
 
   // ------------------------------ 题型精讲 ------------------------------
@@ -1672,6 +1788,7 @@
     const chapterMeta = list(set.chapters).find((item) => item.id === route.chapterId) || set.chapters[0];
     const chapter = await loadSelfChapter(courseId, set, chapterMeta);
     if (version !== state.renderVersion) return null;
+    state.selfTestData = { set, chapters: [chapter] };
     const questions = chapter.questions;
     if (!questions.length) {
       dom.root.innerHTML = `${header}<div class="self-test-shell"><div class="empty-state">当前章节没有自测题，请切换章节。</div></div>`;
@@ -1690,6 +1807,10 @@
     const checked = Boolean(check && typeof check.correct === "boolean");
     const savedAt = state.progress.selftest.saved[storageKey];
     const auto = isAutoGradable(question);
+    const loopDetails = {
+      courseId, setMode: set.mode || set.id, chapterId: chapterMeta.id, question,
+      objective: auto, sourceKind: set.kind || question.source_kind || "unknown",
+    };
     const noAnswer = NO_ANSWER_STATUSES.has(answerStatus(question));
     const reference = hasReference(question);
     const revealed = state.selfRevealed.has(storageKey);
@@ -1721,7 +1842,8 @@
     if (showReference) {
       resultHtml += `<section class="answer-section"><h3>${auto ? "答案与解析" : "参考答案与解析"}</h3><div class="answer-box prose" id="self-reference-answer"></div><div class="explanation-section prose" id="self-reference-explanation"></div></section>`;
     }
-    resultHtml += `<p class="muted small" id="self-save-status">${savedAt ? "作答已保存在本机浏览器。" : options.length && selected.length || draft ? "当前作答已写入本地草稿；点击保存可标记完成。" : "尚未保存本题作答。"}</p>`;
+    resultHtml += window.StudyLoopUI.selfTestControls(loopDetails, Boolean(showReference && savedAt));
+    resultHtml += `<p class="muted small" id="self-save-status">${savedAt ? "作答已保存在本机浏览器；独立自评不会冒充教师评分。" : options.length && selected.length || draft ? "当前作答已写入本地草稿；点击保存可标记完成。" : "尚未保存本题作答。"}</p>`;
 
     dom.root.innerHTML = `${header}<div class="self-test-shell">
       <div class="self-test-controls">
@@ -1776,6 +1898,7 @@
           nextAnswers = [key];
         }
         state.progress.selftest.answers[storageKey] = nextAnswers;
+        state.progress.selftest.answerTimes[storageKey] = Date.now();
         delete state.progress.selftest.checks[storageKey];
         delete state.progress.selftest.saved[storageKey];
         state.selfRevealed.delete(storageKey);
@@ -1786,6 +1909,7 @@
 
     $("self-draft")?.addEventListener("input", (event) => {
       state.progress.selftest.drafts[storageKey] = event.target.value;
+      state.progress.selftest.draftTimes[storageKey] = Date.now();
       delete state.progress.selftest.checks[storageKey];
       delete state.progress.selftest.saved[storageKey];
       saveProgress();
@@ -1802,23 +1926,43 @@
       const correct = JSON.stringify(normalizedAnswers(current)) === JSON.stringify(normalizedAnswers(truth));
       state.progress.selftest.checks[storageKey] = { correct, answers: current, checkedAt: Date.now() };
       state.progress.selftest.saved[storageKey] = Date.now();
+      window.StudyLoopUI.recordSelfTestAttempt({ ...loopDetails, correct, verification: "answer_key" });
       saveProgress();
       renderCurrentRoute({ quiet: true });
     });
 
     $("self-save")?.addEventListener("click", () => {
       const textarea = $("self-draft");
-      if (textarea) state.progress.selftest.drafts[storageKey] = textarea.value;
+      const hasIndependentAnswer = textarea ? Boolean(textarea.value.trim()) : list(state.progress.selftest.answers[storageKey]).length > 0;
+      if (!hasIndependentAnswer) {
+        toast("请先留下非空的独立作答；空白保存不能用于揭示参考或判分");
+        return;
+      }
+      if (textarea) {
+        state.progress.selftest.drafts[storageKey] = textarea.value;
+        state.progress.selftest.draftTimes[storageKey] = Date.now();
+      }
       state.progress.selftest.saved[storageKey] = Date.now();
+      window.StudyLoopUI.recordSelfTestAttempt({ ...loopDetails, correct: null, verification: "none" });
       saveProgress();
-      const status = $("self-save-status");
-      if (status) status.textContent = "作答已保存在本机浏览器；本题未自动判分。";
-      toast("作答已保存在本机");
+      toast("独立作答已保存；现在可揭示参考并自评");
+      renderCurrentRoute({ quiet: true });
     });
 
     $("self-reveal")?.addEventListener("click", () => {
+      if (!state.selfRevealed.has(storageKey) && !state.progress.selftest.saved[storageKey]) {
+        toast("请先保存独立作答，再揭示参考；未作答不自动算错");
+        return;
+      }
       if (state.selfRevealed.has(storageKey)) state.selfRevealed.delete(storageKey);
-      else state.selfRevealed.add(storageKey);
+      else {
+        state.selfRevealed.add(storageKey);
+        state.loopStore.appendEvent({
+          id: `selftest-reveal:${storageKey}:${Date.now()}`, at: new Date().toISOString(),
+          type: "answer_revealed", courseId, itemId: question.id, itemType: "question",
+          detail: `${loopDetails.sourceKind}/${answerStatus(question) || "unknown"}`,
+        });
+      }
       renderCurrentRoute({ quiet: true });
     });
 
@@ -2131,21 +2275,38 @@
   async function boot() {
     updateReleaseBadge();
     void loadReleaseVersion();
+    state.loopStore = new window.StudyLoopStore.LearningStore({
+      getPublic: () => ({
+        schemaVersion: 1,
+        courseId: state.route?.courseId || defaultCourseId(),
+        chapterByCourse: {},
+        progress: state.progress,
+        updatedAt: state.progress.updatedAt || "",
+      }),
+      setPublic: (value, options) => {
+        state.progress = loadProgress(value?.progress || value || {});
+        saveProgress(options);
+      },
+      onStatus: updateConnectionStatus,
+    });
     bindEvents();
     updateConnectionStatus();
     try {
+      const configPromise = fetchJson("./data/learning/config.json");
+      const storeReady = state.loopStore.init();
       // 正式清单、当前课程与资料索引同时启动；首屏无需等待清单先返回。
       const remoteManifest = fetchJson("./data/learn/manifest.json").then((manifest) => {
         state.manifest = manifest;
         if (!courseIds().length) throw new Error("学习清单中没有可用课程");
-        if (state.route && !isKnownCourse(state.route.courseId)) throw new Error("当前课程已不在学习清单中");
+        if (state.route && !["dashboard", "wrongbook"].includes(state.route.view) && !isKnownCourse(state.route.courseId)) throw new Error("当前课程已不在学习清单中");
         renderCourseList();
         updateConnectionStatus();
         return manifest;
       });
       let initial = parseHash();
       if (!initial) initial = parseHash(state.progress.lastHash);
-      if (!initial || !isKnownCourse(initial.courseId)) initial = defaultRoute("source");
+      const needsCourse = initial && !["dashboard", "wrongbook"].includes(initial.view);
+      if (!initial || (needsCourse && !isKnownCourse(initial.courseId))) initial = defaultRoute("dashboard", "");
       window.history.replaceState(null, "", routeHash(initial));
       state.route = initial;
       renderCourseList();
@@ -2156,6 +2317,9 @@
         const first = manifestCourse(initial.courseId)?.first_material_chapter;
         if (first) void loadMaterialChapter(initial.courseId, first).catch(() => null);
       }
+      const [learningConfig] = await Promise.all([configPromise, storeReady]);
+      state.loopConfig = learningConfig;
+      window.StudyLoopUI.init(loopContext(), learningConfig);
       await Promise.all([renderCurrentRoute(), remoteManifest]);
     } catch (error) {
       renderError(error);

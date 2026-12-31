@@ -1,8 +1,10 @@
-/* 学习台三板块离线缓存：轻量核心包预缓存，重资源访问后缓存。 */
+/* 学习台三内容板块与学习控制闭环：轻量核心包预缓存，重资源访问后缓存。 */
 const CACHE_PREFIX = "daoshengyi-learning-";
-const CACHE_NAME = "daoshengyi-learning-v1-0148885e9847e8d4";
+const CACHE_NAME = "daoshengyi-learning-v1-6c45339d7cedb168";
 const CORE_ASSETS = [
-  "./", "./index.html", "./styles.css", "./app.js", "./manifest.webmanifest",
+  "./", "./index.html", "./styles.css", "./learning.css", "./app.js",
+  "./learning.js", "./progress.js", "./loop-store.js", "./loop-ui.js",
+  "./manifest.webmanifest", "./data/learning/config.json",
   "./assets/favicon.svg", "./assets/icon-192.png", "./assets/icon-512.png",
   "./vendor/marked.min.js", "./vendor/katex/katex.min.css", "./vendor/katex/katex.min.js",
   "./vendor/katex/auto-render.min.js",

@@ -105,6 +105,27 @@ kbd { padding: 1px 6px; border: 1px solid var(--line); border-radius: 5px; backg
 .focus-chip, .meta-chip, .knowledge-link { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 11px; }
 button.knowledge-link:hover { border-color: var(--brand-2); color: var(--brand); }
 .source-heading-actions { flex: 0 0 auto; margin: 4px 0 18px; }
+.textbook-shelf { margin-bottom: 12px; padding: 15px 17px; border: 1px solid #b9cdbd; border-radius: 13px; background: linear-gradient(135deg, #f2f8f3, #fbfdfb); }
+.textbook-shelf-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.textbook-shelf-heading > div:first-child { min-width: 0; }
+.textbook-shelf h2 { margin: 3px 0 4px; font-size: 21px; line-height: 1.4; overflow-wrap: anywhere; }
+.textbook-shelf-heading p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.textbook-shelf-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+.textbook-shelf-actions > * { min-height: 36px; padding: 6px 10px; font-size: 11px; }
+.textbook-coverage { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 10px; color: var(--muted); font-size: 11px; }
+.textbook-coverage strong { color: var(--brand); font-size: 13px; }
+.textbook-source-status, .textbook-evidence-boundary { margin: 6px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.textbook-evidence-boundary { color: var(--faint); }
+.textbook-toc { margin-top: 8px; border-top: 1px solid #d8e4da; }
+.textbook-toc summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 35px; cursor: pointer; list-style: none; color: var(--brand); font-size: 11px; }
+.textbook-toc summary::-webkit-details-marker { display: none; }
+.textbook-toc summary::after { content: "＋"; font-size: 16px; }
+.textbook-toc[open] summary::after { content: "−"; }
+.textbook-toc summary span { margin-left: auto; color: var(--muted); font-size: 10px; }
+.textbook-toc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; padding: 4px 0 2px; }
+.textbook-chapter-link { min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-decoration: none; color: var(--ink); font-size: 12px; line-height: 1.5; }
+.textbook-chapter-link:hover, .textbook-chapter-link.active { border-color: var(--brand-2); background: var(--brand-soft); }
+.textbook-chapter-link small { color: var(--muted); font-size: 10px; }
 .document-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: end; margin-bottom: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .document-picker label, .compact-field { min-width: 0; color: var(--muted); font-size: 11px; }
 .document-picker select, .compact-field select { width: 100%; min-height: 40px; margin-top: 4px; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; color: var(--ink); }
@@ -321,6 +342,13 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .stage-heading-row > .btn-ghost { margin-top: 8px; }
   .source-heading-actions { width: 100%; margin: -8px 0 14px; }
   .source-heading-actions > * { width: 100%; }
+  .textbook-shelf { padding: 13px; }
+  .textbook-shelf-heading { display: block; }
+  .textbook-shelf-actions { justify-content: stretch; margin-top: 10px; }
+  .textbook-shelf-actions > * { flex: 1 1 150px; }
+  .textbook-toc summary { flex-wrap: wrap; gap: 4px 8px; padding: 6px 0; }
+  .textbook-toc summary span { order: 3; width: 100%; margin-left: 0; }
+  .textbook-toc-grid { grid-template-columns: 1fr; }
   .document-picker { grid-template-columns: 1fr; gap: 8px; }
   .document-pdf-action { justify-items: stretch; }
   .document-pdf-action .btn-primary, .document-pdf-action .btn-secondary { width: 100%; white-space: normal; }
