@@ -29,6 +29,19 @@
     situation_policy_e: "形势与政策",
   };
 
+  // 四科入口与首个资料分片是发布契约的一部分。先用这份最小目录启动请求，
+  // 同时联网核对正式 manifest；不再让首屏内容等待一个串行的清单往返。
+  const BOOTSTRAP_MANIFEST = {
+    schema_version: 1,
+    core_ids: ["ai_env_innovation", "maogai_2023", "eia", "water_pollution"],
+    courses: [
+      { course_id: "ai_env_innovation", first_material_chapter: { id: "ch00", url: "./data/materials/ai_env_innovation/ch00.json" } },
+      { course_id: "maogai_2023", first_material_chapter: { id: "ch00", url: "./data/materials/maogai_2023/ch00.json" } },
+      { course_id: "eia", first_material_chapter: { id: "topic_1e02971c", url: "./data/materials/eia/topic_1e02971c.json" } },
+      { course_id: "water_pollution", first_material_chapter: { id: "ch09", url: "./data/materials/water_pollution/ch09.json" } },
+    ],
+  };
+
   const $ = (id) => document.getElementById(id);
   const dom = {
     root: $("view-root"),
@@ -100,7 +113,7 @@
   }
 
   const state = {
-    manifest: null,
+    manifest: BOOTSTRAP_MANIFEST,
     cache: {
       learn: new Map(),
       materialIndexes: new Map(),
@@ -1197,6 +1210,16 @@
     return `${Number.isInteger(printed) && printed > 0 ? `书内 p.${printed} · ` : ""}物理页 p.${legacyEvidencePage(ref)}`;
   }
 
+  function evidencePdfHref(ref, learn) {
+    const targetRef = list(ref?.source_pdf);
+    const url = localResourceUrl(ref?.source_pdf_url || list(learn?.source_pdf_files)[Number(targetRef[0])]);
+    const page = Number(ref?.source_pdf_page || targetRef[1]);
+    if (!url || !Number.isInteger(page) || page < 1) return "";
+    const target = new URL(url);
+    target.hash = `page=${page}`;
+    return target.href;
+  }
+
   function renderEvidencePanel(item, learn = null) {
     const refs = allSourceRefs(item);
     const pages = refs.filter(isPageEvidence);
@@ -1207,12 +1230,17 @@
       const quotes = list(ref.quotes).filter(Boolean);
       const provenance = ref.kind === "textbook" ? textbookProvenanceLabel(ref) : "";
       const quoteLabel = ref.quote_status === "exact_ocr_quote" && quotes.length ? "逐字高亮已核" : "页级定位 · 无逐字高亮";
+      const pdfLink = evidencePdfHref(ref, learn);
+      const pdfPage = Number(ref.source_pdf_page || list(ref.source_pdf)[1]);
       return `<article class="source-evidence-card ${ref.kind === "textbook" ? "textbook-source" : "teacher-source"}">
         <div class="evidence-heading"><strong>${escapeHtml(evidenceKindLabel(ref.kind))}</strong><span>${escapeHtml(quoteLabel)}</span></div>
         <p>${escapeHtml(ref.title || ref.pdf_name || ref.rel_dir || ref.doc_key || "课程资料")} · ${escapeHtml(evidencePageLabel(ref))}</p>
         ${provenance ? `<p class="evidence-provenance">${escapeHtml(provenance)}</p>` : ""}
         ${quotes.length ? `<blockquote>${escapeHtml(quotes[0])}</blockquote>` : `<small>${escapeHtml(ref.note || "来源页码已经核验；未把不相符的文字硬标成原句。")}</small>`}
-        <button type="button" class="btn-secondary evidence-route-button" data-evidence-route="${escapeHtml(ref.id)}">打开原页并定位重点</button>
+        <div class="evidence-card-actions">
+          <button type="button" class="btn-secondary evidence-route-button" data-evidence-route="${escapeHtml(ref.id)}">打开原页并定位重点</button>
+          ${pdfLink ? `<a class="btn-ghost evidence-pdf-link" href="${escapeHtml(pdfLink)}" target="_blank" rel="noopener noreferrer">直接打开 PDF · 第 ${pdfPage} 页</a>` : ""}
+        </div>
       </article>`;
     }).join("");
     const spokenHtml = spoken.map((ref) => {
@@ -1770,11 +1798,14 @@
     const best = matches.filter((match) => match.strength === bestStrength);
     // 即使重复数据生成相同路由，也说明来源身份不唯一；不能用 Map 去重后假装无歧义。
     if (best.length !== 1) return null;
-    const route = { ...best[0].route };
+    const selection = best[0];
+    const route = { ...selection.route };
     if (isPageEvidence(evidence) && evidence.id) {
       route.evidenceId = evidence.id;
       if (evidence.owner_type === "review_point" && evidence.owner_id) route.pointId = evidence.owner_id;
     }
+    // 页映射已随证据唯一解析；调用方只有在 PDF URL 与 PDF 页号均存在时才能直接打开。
+    // 找不到映射时不猜测页号，继续进入资料页显示明确的失败原因。
     return route;
   }
 
@@ -2008,9 +2039,15 @@
     bindEvents();
     updateConnectionStatus();
     try {
-      // 启动清单只来自轻量 learn manifest；随后仅读取当前课程的 learn 文件。
-      state.manifest = await fetchJson("./data/learn/manifest.json");
-      if (!courseIds().length) throw new Error("学习清单中没有可用课程");
+      // 正式清单、当前课程与资料索引同时启动；首屏无需等待清单先返回。
+      const remoteManifest = fetchJson("./data/learn/manifest.json").then((manifest) => {
+        state.manifest = manifest;
+        if (!courseIds().length) throw new Error("学习清单中没有可用课程");
+        if (state.route && !isKnownCourse(state.route.courseId)) throw new Error("当前课程已不在学习清单中");
+        renderCourseList();
+        updateConnectionStatus();
+        return manifest;
+      });
       let initial = parseHash();
       if (!initial) initial = parseHash(state.progress.lastHash);
       if (!initial || !isKnownCourse(initial.courseId)) initial = defaultRoute("source");
@@ -2018,7 +2055,13 @@
       state.route = initial;
       renderCourseList();
       updateConnectionStatus();
-      await renderCurrentRoute();
+      // 默认资料页的首章 URL 属于固定发布契约，可与索引并行预取；真正渲染前
+      // 仍由正式资料索引确认章、文档和物理页，不能凭预取结果猜文档。
+      if (initial.view === "source" && !initial.chapterId) {
+        const first = manifestCourse(initial.courseId)?.first_material_chapter;
+        if (first) void loadMaterialChapter(initial.courseId, first).catch(() => null);
+      }
+      await Promise.all([renderCurrentRoute(), remoteManifest]);
     } catch (error) {
       renderError(error);
       if (dom.status) dom.status.textContent = "学习数据未就绪 · 进度仍只保存在本机";
