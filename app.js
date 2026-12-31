@@ -7,6 +7,7 @@
   const STORAGE_KEY = "daoshengyi_three_learning_views_v1";
   const RICH_TEXT_TIMEOUT_MS = 8000;
   const SOURCE_IMAGE_IDLE_GRACE_MS = 8000;
+  const PUBLIC_SITE_URL = "https://shapetersonv1.github.io/xuexi-fuxi-site/";
   const NO_ANSWER_STATUSES = new Set([
     "textbook_question_no_published_answer",
     "no_fixed_answer",
@@ -48,6 +49,10 @@
     courseList: $("course-list"),
     topbarCourse: $("topbar-course"),
     status: $("connection-status"),
+    releaseBadge: $("release-badge"),
+    releaseEnvironment: $("release-environment"),
+    releaseVersion: $("release-version"),
+    publicLatestLink: $("public-latest-link"),
     menuButton: $("mobile-menu-button"),
     scrim: $("sidebar-scrim"),
     searchButton: $("search-button"),
@@ -361,6 +366,42 @@
       ? `${offline ? "当前离线 · " : ""}本地进度，不上传作答`
       : "正在准备学习数据";
     document.querySelector(".status-dot")?.classList.toggle("offline", offline);
+  }
+
+  function isOfficialPublicSite() {
+    const expected = new URL(PUBLIC_SITE_URL);
+    return window.location.origin === expected.origin && window.location.pathname.startsWith(expected.pathname);
+  }
+
+  function updateReleaseBadge(release = null, unavailable = false) {
+    if (!dom.releaseBadge) return;
+    const official = isOfficialPublicSite();
+    dom.releaseBadge.classList.toggle("local", !official);
+    dom.releaseBadge.classList.toggle("official", official);
+    if (dom.publicLatestLink) dom.publicLatestLink.hidden = official;
+    if (!official) {
+      dom.releaseEnvironment.textContent = "本地预览 · 可能不是最新版";
+      dom.releaseVersion.textContent = "四科新版与完整 PDF 入口请使用公网地址";
+      dom.releaseBadge.title = `公网最新版：${PUBLIC_SITE_URL}`;
+      return;
+    }
+    dom.releaseEnvironment.textContent = "公网正式版 · 四科学习台";
+    const releaseId = /^[0-9a-f]{64}$/.test(text(release?.release_id)) ? release.release_id : "";
+    const created = /^\d{4}-\d{2}-\d{2}/.test(text(release?.created_at)) ? release.created_at.slice(0, 10) : "";
+    dom.releaseVersion.textContent = releaseId
+      ? `内容版本 ${releaseId.slice(0, 8)}${created ? ` · ${created}` : ""}`
+      : unavailable ? "版本号暂不可用 · 学习内容不受影响" : "正在核对本次内容版本";
+    dom.releaseBadge.title = releaseId ? `Release ID：${releaseId}` : PUBLIC_SITE_URL;
+  }
+
+  async function loadReleaseVersion() {
+    // 本地验收副本不请求 release.json，避免用缺失的可选元数据制造 404。
+    if (!isOfficialPublicSite()) return;
+    try {
+      updateReleaseBadge(await fetchJson("./release.json"));
+    } catch (_) {
+      updateReleaseBadge(null, true);
+    }
   }
 
   function closeSidebar() {
@@ -953,6 +994,54 @@
     };
   }
 
+  function fullPdfHref(raw) {
+    const safe = localResourceUrl(raw);
+    if (!safe) return "";
+    try {
+      const url = new URL(safe);
+      url.hash = "";
+      return url.href;
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function isCompleteOriginalBook(doc, docMeta) {
+    return Boolean(doc?.source_pdf_full_book || docMeta?.source_pdf_full_book)
+      || docIdentity(doc, docMeta).startsWith("original_textbook_");
+  }
+
+  function renderPdfLibrary(context) {
+    const records = context.chapter.docs.map((doc, docIndex) => {
+      const meta = context.chapterMeta.docs?.[docIndex] || {};
+      return { doc, meta, href: fullPdfHref(doc.source_pdf_url || meta?.source_pdf_url) };
+    }).filter((record) => record.href);
+    if (!records.length) return { html: "", original: null, count: 0 };
+    const currentIdentity = docIdentity(context.doc, context.docMeta);
+    records.sort((a, b) => {
+      const aOriginal = isCompleteOriginalBook(a.doc, a.meta) ? 0 : 1;
+      const bOriginal = isCompleteOriginalBook(b.doc, b.meta) ? 0 : 1;
+      if (aOriginal !== bOriginal) return aOriginal - bOriginal;
+      return Number(docIdentity(b.doc, b.meta) === currentIdentity)
+        - Number(docIdentity(a.doc, a.meta) === currentIdentity);
+    });
+    const original = records.find((record) => isCompleteOriginalBook(record.doc, record.meta)) || null;
+    const cards = records.map(({ doc, meta, href }) => {
+      const identity = docIdentity(doc, meta);
+      const originalBook = isCompleteOriginalBook(doc, meta);
+      const current = identity === currentIdentity;
+      const first = doc.pages[0];
+      const route = routeHash(sourceRouteFor({ ...context, doc, docMeta: meta }, first));
+      return `<article class="source-pdf-card ${originalBook ? "original-textbook" : ""} ${current ? "current" : ""}" data-pdf-doc="${escapeHtml(identity)}">
+        <div><span class="source-pdf-kind">${originalBook ? "完整原书 PDF" : "课程资料 PDF"}${current ? " · 当前文档" : ""}</span><h3>${escapeHtml(docTitle(doc, meta))}</h3></div>
+        <p>本站本章收录 ${doc.pages.length} 个物理页${originalBook ? "；按钮打开整本原 PDF" : "；按钮打开此文档完整 PDF"}</p>
+        <div class="source-pdf-card-actions"><a class="btn-ghost" href="${escapeHtml(route)}">本站阅读原页</a><a class="btn-primary source-pdf-full-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">打开完整 PDF ↗</a></div>
+      </article>`;
+    }).join("");
+    const html = `<details class="source-pdf-library" id="source-pdf-library"><summary><strong>本章 PDF 原件</strong><span>${records.length} 份${original ? " · 含完整原书" : ""} · 点击展开</span></summary><div class="source-pdf-list">${cards}</div></details>`;
+    return { html, original, count: records.length };
+  }
+
   function pageEvidenceEntries(learn, context) {
     const { chapterMeta, doc, docMeta, page } = context;
     const entries = [];
@@ -1020,7 +1109,7 @@
     if (version !== state.renderVersion) return null;
     const { index, chapterMeta, chapter, doc, docMeta, page } = context;
     const courseId = route.courseId;
-    const header = `<header class="learning-header"><div><span class="eyebrow">01 · 资料</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>按章节、文档和物理页阅读。当前页图与原生文字／OCR 文本同屏显示，检索结果会回到原物理页。</p></div></header>`;
+    const header = `<header class="learning-header"><div><span class="eyebrow">01 · 资料</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>完整原书、课程 PDF 与当前页深链分开列示；页图与原生文字／OCR 文本同屏，检索结果回到真实物理页。</p></div></header>`;
     if (!chapterMeta || !doc || !page) {
       dom.root.innerHTML = `${header}<div class="empty-state">当前课程暂无可阅读的资料页。</div>`;
       return { view: "source", courseId, chapterId: chapterMeta?.id || "", docKey: "", page: null };
@@ -1033,6 +1122,10 @@
     const imageUrl = localResourceUrl(page.img_url);
     const pdf = sourcePdfInfo(context);
     const pdfLink = pdfHref(pdf);
+    const pdfLibrary = renderPdfLibrary(context);
+    const originalBookLink = pdfLibrary.original
+      ? `<a class="btn-primary original-textbook-pdf-link" href="${escapeHtml(pdfLibrary.original.href)}" target="_blank" rel="noopener noreferrer">完整原书 PDF ↗</a>`
+      : "";
     const chapterButtons = index.chapters.map((item) => {
       const href = routeHash({ view: "source", courseId, chapterId: item.id, docKey: "", page: null });
       return `<a class="chapter-button ${item.id === chapterMeta.id ? "active" : ""}" href="${escapeHtml(href)}">${escapeHtml(item.title)}<small>${item.doc_count || 0} 个文档 · ${item.page_count || 0} 页</small></a>`;
@@ -1054,17 +1147,17 @@
           <select class="mobile-select" id="source-chapter-select" aria-label="切换资料章节">${chapterOptions}</select>
         </aside>
         <section class="learning-stage">
-          <div class="stage-heading"><span class="eyebrow">当前章节</span><h2>${escapeHtml(chapter.title || chapterMeta.title)}</h2><p>只载入当前章 JSON，不生成课程文件清单。</p></div>
+          <div class="stage-heading-row"><div class="stage-heading"><span class="eyebrow">当前章节</span><h2>${escapeHtml(chapter.title || chapterMeta.title)}</h2><p>本章 ${pdfLibrary.count} 份 PDF 原件，只载入当前章 JSON。</p></div><div class="source-heading-actions">${originalBookLink}</div></div>
           <div class="document-picker">
             <label>当前文档<select id="source-doc-select">${docOptions}</select></label>
-            <span class="document-meta">${escapeHtml(docMeta.page_count || pages.length)} 页 · 物理页 p.${escapeHtml(page.index)}</span>
+            <div class="document-pdf-action"><span class="document-meta">${escapeHtml(docMeta.page_count || pages.length)} 页 · 当前物理页 p.${escapeHtml(page.index)}</span>${pdfLink ? `<a class="btn-primary source-pdf-deep-link" href="${escapeHtml(pdfLink)}" target="_blank" rel="noopener noreferrer">当前页定位 PDF · 第 ${pdf.page} 页 ↗</a>` : `<button class="btn-secondary source-pdf-deep-link" disabled title="${escapeHtml(pdf.reason)}">当前页 PDF 不可定位</button>`}</div>
           </div>
+          ${pdfLibrary.html}
           <article class="reader-card">
             <div class="reader-toolbar">
               <span class="page-position">当前文档第 ${pageIndex + 1} / ${pages.length} 页 · 物理页 p.${escapeHtml(page.index)}</span>
               ${previous ? `<a class="btn-ghost" href="${escapeHtml(routeHash(sourceRouteFor(context, previous)))}">← 上一页</a>` : `<button class="btn-ghost" disabled>← 上一页</button>`}
               ${next ? `<a class="btn-ghost" href="${escapeHtml(routeHash(sourceRouteFor(context, next)))}">下一页 →</a>` : `<button class="btn-ghost" disabled>下一页 →</button>`}
-              ${pdfLink ? `<a class="btn-secondary source-pdf-deep-link" href="${escapeHtml(pdfLink)}" target="_blank" rel="noopener noreferrer">当前页打开 PDF · 第 ${pdf.page} 页</a>` : `<button class="btn-secondary" disabled title="${escapeHtml(pdf.reason)}">当前页 PDF 不可定位</button>`}
             </div>
             <div class="reader-columns">
               <div class="page-image-pane">
@@ -2036,6 +2129,8 @@
   }
 
   async function boot() {
+    updateReleaseBadge();
+    void loadReleaseVersion();
     bindEvents();
     updateConnectionStatus();
     try {
