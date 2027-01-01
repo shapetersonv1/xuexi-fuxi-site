@@ -45,9 +45,12 @@
   }
   function hasAnswer(value) { return Array.isArray(value) ? value.length > 0 : txt(value).trim().length > 0; }
   function resultForRating(rating) { return rating <= 1 ? "incorrect" : rating === 2 ? "partial" : "correct"; }
+  function wrongbookRoute(courseId) {
+    return `#practice/${encodeURIComponent(courseId || ctx.coreIds()[0] || "")}/wrongbook`;
+  }
   function routeForTask(task) {
     if (task.kind === "diagnostic") return `#session/diagnostic/${encodeURIComponent(task.courseId)}`;
-    if (task.kind === "retest") return `#wrongbook/${encodeURIComponent(task.courseId)}`;
+    if (task.kind === "retest") return wrongbookRoute(task.courseId);
     if (task.kind === "mock") return `#session/mock/${encodeURIComponent(task.courseId)}`;
     return task.route;
   }
@@ -59,7 +62,7 @@
     document.addEventListener("input", handleInput);
     document.addEventListener("change", handleChange);
     document.addEventListener("keydown", event => {
-      if (event.key === "Escape" && session && ctx.state().route.view === "session") nav("#dashboard");
+      if (event.key === "Escape" && session && ctx.state().route.view === "session") nav(sessionReturnHash());
     });
   }
   function labels() {
@@ -134,15 +137,16 @@
     const points = filterReviewPoints(route.courseId, data.points, route.reviewQueue);
     const index = points.findIndex(item => item.id === pointId);
     if (route.reviewQueue && index >= 0 && index + 1 < points.length) nav(reviewPointRoute(route.courseId, points[index + 1].id));
-    else if (route.reviewQueue) { ctx.toast("本轮队列已评完；可回到今日选择检验或错题再测"); nav("#dashboard"); }
+    else if (route.reviewQueue) { ctx.toast("本轮队列已评完；下一步做一次一题自测"); nav(`#practice/${encodeURIComponent(route.courseId)}/self`); }
     else ctx.refresh();
   }
 
   function renderWrongbook(courseId) {
-    const entries = Object.entries(store().loop.wrongBook).filter(([, item]) => item.open && (!courseId || item.courseId === courseId)).sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt));
-    const courses = ctx.coreIds().map(id => `<a class="${id === courseId ? "is-active" : ""}" href="#wrongbook/${encodeURIComponent(id)}">${esc(courseName(id))}</a>`).join("");
-    const rows = entries.length ? entries.map(([key, item]) => `<article class="loop-wrong-card"><div><span class="eyebrow">${esc(courseName(item.courseId))} · ${esc(item.itemType)}</span><h3>${esc(item.itemId)}</h3><p>错误 ${item.misses} 次 · 再测成功日期：${item.successDates.length ? item.successDates.map(esc).join("、") : "尚无"}</p><small>${esc(item.sourceKind || "来源待核")} · ${esc(item.answerStatus || "答案状态待核")}</small></div><button class="action-primary" data-loop-action="retest" data-item-key="${esc(key)}">不看答案再测</button></article>`).join("") : `<div class="loop-empty"><h3>当前没有待稳错题</h3><p>没有记录不等于没有薄弱点。请通过诊断或自测产生真实作答证据；只保存未判分草稿不会自动记为错题。</p><a class="action-primary" href="#dashboard">回今日做诊断</a></div>`;
-    return `<section class="loop-wrongbook"><div class="loop-page-head"><div><span class="eyebrow">纠错不是删除错题</span><h1>错题账本 · 不同日期两次成功才暂稳</h1><p>一次答对只记录一次成功日期；同日重复作答不会凑成两次。再次答错会重新打开。</p></div><a href="#dashboard">← 今日任务</a></div><nav class="loop-chip-row"><a class="${!courseId ? "is-active" : ""}" href="#wrongbook">全部</a>${courses}</nav><div class="loop-wrong-list">${rows}</div></section>`;
+    const selectedCourse = courseId || ctx.coreIds()[0] || "";
+    const entries = Object.entries(store().loop.wrongBook).filter(([, item]) => item.open && item.courseId === selectedCourse).sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt));
+    const courses = ctx.coreIds().map(id => `<a class="${id === selectedCourse ? "is-active" : ""}" href="${wrongbookRoute(id)}">${esc(courseName(id))}</a>`).join("");
+    const rows = entries.length ? entries.map(([key, item]) => `<article class="loop-wrong-card"><div><span class="eyebrow">${esc(courseName(item.courseId))} · ${esc(item.itemType)}</span><h3>${esc(item.itemId)}</h3><p>错误 ${item.misses} 次 · 再测成功日期：${item.successDates.length ? item.successDates.map(esc).join("、") : "尚无"}</p><small>${esc(item.sourceKind || "来源待核")} · ${esc(item.answerStatus || "答案状态待核")}</small></div><button class="action-primary" data-loop-action="retest" data-item-key="${esc(key)}">不看答案再测</button></article>`).join("") : `<div class="loop-empty"><h3>当前课程没有待稳错题</h3><p>没有记录不等于没有薄弱点。请先在一次一题自测中留下真实作答；只保存未判分草稿不会自动记为错题。</p><a class="action-primary" href="#practice/${esc(selectedCourse)}/self">去做一次一题自测</a></div>`;
+    return `<section class="loop-wrongbook"><div class="loop-page-head"><div><span class="eyebrow">试题内筛选 · 不是第四套学习系统</span><h2>错题回练 · 不同日期两次成功才暂稳</h2><p>一次答对只记录一次成功日期；同日重复作答不会凑成两次。再次答错会重新打开。</p></div></div><nav class="loop-chip-row" aria-label="按课程筛选错题">${courses}</nav><div class="loop-wrong-list">${rows}</div></section>`;
   }
   async function findQuestion(courseId, itemId, preferredMode, preferredChapter) {
     const index = await ctx.loadSelfTestIndex(courseId);
@@ -199,12 +203,12 @@
     }
     const entry = await findQuestion(wrong.courseId, wrong.itemId, wrong.mode, wrong.chapterId);
     if (!entry) { ctx.toast("已保留旧版错题记录，但未在新版题库定位到原题；请通过备份或旧版入口复核"); return; }
-    const returnHash = location.hash.startsWith("#wrongbook") ? location.hash : `#wrongbook/${encodeURIComponent(wrong.courseId)}`;
+    const returnHash = location.hash.endsWith("/wrongbook") ? location.hash : wrongbookRoute(wrong.courseId);
     session = { kind: "retest", courseId: wrong.courseId, entries: [entry], index: 0, answers: {}, revealed: {}, graded: {}, confidence: {}, startedAt: new Date().toISOString(), retestOf: itemKey, returnHash, id: id("retest-session") };
     saveSession(); nav(`#session/retest/${encodeURIComponent(wrong.courseId)}`);
   }
   function sessionReturnHash(fallback = "#dashboard") {
-    return session?.returnHash || (session?.kind === "retest" ? "#wrongbook" : fallback);
+    return session?.returnHash || (session?.kind === "retest" ? wrongbookRoute(session.courseId) : fallback);
   }
   function currentEntry() { return session?.entries?.[session.index] || null; }
   function questionForm(entry) {
@@ -293,7 +297,7 @@
     if (!session || session.kind !== kind || session.courseId !== route.courseId) {
       const title = kind === "diagnostic" ? "冷启动诊断" : kind === "mock" ? "限时综合训练" : "错题再测";
       const description = kind === "diagnostic" ? "跨章抽取 6 题，先闭卷作答。只建立小样本基线，不推断全科掌握率。" : kind === "mock" ? "使用训练题集计时作答，交卷后再揭示参考。题量、时限和结构均不是官方考制。" : "从错题账本选择一题开始；不会显示官方答案或自动推断掌握。";
-      return `<section class="loop-session-start"><a href="#dashboard">← 今日任务</a><span class="eyebrow">${kind === "mock" ? "训练卷 · 非官方考试结构" : "闭卷优先"}</span><h1>${esc(courseName(route.courseId))} · ${title}</h1><p>${description}</p>${kind === "retest" ? `<a class="action-primary" href="#wrongbook/${esc(route.courseId)}">去选择错题</a>` : `<button class="action-primary" data-loop-action="${kind === "mock" ? "start-mock" : "start-diagnostic"}" data-course-id="${esc(route.courseId)}">开始${title}</button>`}</section>`;
+      return `<section class="loop-session-start"><a href="${kind === "retest" ? wrongbookRoute(route.courseId) : "#dashboard"}">${kind === "retest" ? "← 错题回练" : "← 兼容版今日"}</a><span class="eyebrow">${kind === "mock" ? "训练卷 · 非官方考试结构" : "闭卷优先"}</span><h1>${esc(courseName(route.courseId))} · ${title}</h1><p>${description}</p>${kind === "retest" ? `<a class="action-primary" href="${wrongbookRoute(route.courseId)}">去选择错题</a>` : `<button class="action-primary" data-loop-action="${kind === "mock" ? "start-mock" : "start-diagnostic"}" data-course-id="${esc(route.courseId)}">开始${title}</button>`}</section>`;
     }
     const entry = currentEntry(); if (!entry) return `<section class="loop-empty">会话中没有题目。<a href="#dashboard">返回今日</a></section>`;
     const q = entry.question, graded = session.graded[q.id], revealed = session.revealed[q.id] || graded;

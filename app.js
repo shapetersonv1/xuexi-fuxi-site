@@ -1,4 +1,4 @@
-/* 道生一 · 资料 / 复习点 / 习题三板块学习台
+/* 道生一 · 资料 / 复习点 / 试题三板块学习台
  * 只使用本地静态数据；课程学习位置、复习记录与自测作答仅写入 localStorage。
  */
 (() => {
@@ -432,7 +432,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    const viewNames = { dashboard: "今日", source: "资料", review: "复习点", practice: "习题", wrongbook: "错题再测", session: "限时训练" };
+    const viewNames = { dashboard: "今日", source: "资料", review: "复习点", practice: "试题", wrongbook: "错题再测", session: "限时训练" };
     const course = route.courseId ? courseLabel(route.courseId) : "四科学习控制";
     dom.topbarCourse.textContent = `${course} · ${viewNames[route.view] || "学习"}`;
     renderCourseList();
@@ -458,7 +458,8 @@
     const view = parts[0];
     const courseId = parts[1] || "";
     if (view === "dashboard") return { view, courseId: "" };
-    if (view === "wrongbook") return { view, courseId };
+    // 错题不再占据第四主入口；旧书签统一进入试题板块内的回练筛选。
+    if (view === "wrongbook") return { view: "practice", courseId: courseId || defaultCourseId(), practiceMode: "wrongbook" };
     if (view === "session") {
       const sessionKind = parts[1] || "";
       if (!["diagnostic", "mock", "retest"].includes(sessionKind)) return null;
@@ -504,6 +505,9 @@
       };
     }
 
+    if (parts[2] === "wrongbook") {
+      return { view, courseId, practiceMode: "wrongbook" };
+    }
     if (parts[2] === "self") {
       return {
         view,
@@ -540,13 +544,14 @@
   function routeHash(route) {
     const course = encodeURIComponent(route.courseId || defaultCourseId());
     if (route.view === "dashboard") return "#dashboard";
-    if (route.view === "wrongbook") return `#wrongbook${route.courseId ? `/${encodeURIComponent(route.courseId)}` : ""}`;
+    if (route.view === "wrongbook") return `#practice/${course}/wrongbook`;
     if (route.view === "session") return `#session/${encodeURIComponent(route.sessionKind || "diagnostic")}/${course}`;
     if (route.view === "review") {
       if (route.reviewQueue) return `#review/${course}/queue/${encodeURIComponent(route.reviewQueue)}${route.pointId ? `/${encodeURIComponent(route.pointId)}` : ""}`;
       return `#review/${course}${route.pointId ? `/point/${encodeURIComponent(route.pointId)}` : ""}`;
     }
     if (route.view === "practice") {
+      if (route.practiceMode === "wrongbook") return `#practice/${course}/wrongbook`;
       if (route.practiceMode === "self") {
         let hash = `#practice/${course}/self`;
         if (route.selfMode) hash += `/${encodeURIComponent(selfModeAlias(route.selfMode))}`;
@@ -570,9 +575,10 @@
 
   function defaultRoute(view, courseId = defaultCourseId()) {
     if (view === "dashboard") return { view, courseId: "" };
-    if (view === "wrongbook") return { view, courseId };
+    if (view === "wrongbook") return { view: "practice", courseId, practiceMode: "wrongbook" };
     if (view === "review") return { view, courseId, pointId: "" };
-    if (view === "practice") return { view, courseId, practiceMode: "types", typeId: "", questionId: "" };
+    // 试题主入口先作答；直接显示答案的题型精讲只作为显式辅助视图。
+    if (view === "practice") return { view, courseId, practiceMode: "self", selfMode: "", chapterId: "", questionId: "" };
     return { view: "source", courseId, chapterId: "", docKey: "", page: null };
   }
 
@@ -601,7 +607,7 @@
   function goCourse(courseId) {
     if (!isKnownCourse(courseId)) return;
     const current = state.route || defaultRoute("source", courseId);
-    const positionKey = current.practiceMode === "self" ? "self" : current.view;
+    const positionKey = current.practiceMode === "self" ? "self" : current.practiceMode === "wrongbook" ? "wrongbook" : current.view;
     const remembered = parseHash(state.progress.positions[courseId]?.[positionKey] || "");
     if (remembered?.courseId === courseId && remembered.view === current.view) {
       go(remembered);
@@ -609,6 +615,8 @@
     }
     if (current.view === "practice" && current.practiceMode === "self") {
       go({ view: "practice", courseId, practiceMode: "self", selfMode: "", chapterId: "", questionId: "" });
+    } else if (current.view === "practice" && current.practiceMode === "wrongbook") {
+      go({ view: "practice", courseId, practiceMode: "wrongbook" });
     } else {
       go(defaultRoute(current.view, courseId));
     }
@@ -621,7 +629,7 @@
     state.progress.lastHash = hash;
     if (route.courseId) {
       const positions = safeDict(state.progress.positions[route.courseId]);
-      const key = route.view === "practice" ? (route.practiceMode === "self" ? "self" : "practice") : route.view;
+      const key = route.view === "practice" ? (route.practiceMode === "self" ? "self" : route.practiceMode === "wrongbook" ? "wrongbook" : "practice") : route.view;
       positions[key] = hash;
       state.progress.positions[route.courseId] = positions;
     }
@@ -666,7 +674,7 @@
   async function renderCurrentRoute(options = {}) {
     if (!state.manifest || !state.loopStore || !window.StudyLoopUI) return;
     const version = ++state.renderVersion;
-    let route = parseHash() || defaultRoute("dashboard", "");
+    let route = parseHash() || defaultRoute("review", defaultCourseId());
     const courseRequired = !["dashboard", "wrongbook"].includes(route.view);
     if (courseRequired && !isKnownCourse(route.courseId)) {
       route = defaultRoute(route.view, defaultCourseId());
@@ -695,9 +703,8 @@
       if (route.view === "dashboard") {
         dom.root.innerHTML = window.StudyLoopUI.renderDashboard();
         canonical = route;
-      } else if (route.view === "wrongbook") {
-        dom.root.innerHTML = window.StudyLoopUI.renderWrongbook(route.courseId || "");
-        canonical = route;
+      } else if (route.view === "practice" && route.practiceMode === "wrongbook") {
+        canonical = renderPracticeWrongbook(route);
       } else if (route.view === "session") {
         dom.root.innerHTML = window.StudyLoopUI.renderSession(route);
         canonical = route;
@@ -1556,7 +1563,7 @@
     const points = window.StudyLoopUI.filterReviewPoints(courseId, allPoints, route.reviewQueue || "");
     const header = `<header class="learning-header"><div><span class="eyebrow">02 · 复习点</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>${escapeHtml(learn.headline || "一次理解一个复习点，再迁移到关联例题。")}</p></div></header>`;
     if (!points.length) {
-      dom.root.innerHTML = `${header}<div class="empty-state">${route.reviewQueue ? "当前队列没有待复习点；这不等于全科掌握。可回今日选择诊断、迁移练习或错题再测。" : "当前课程没有已构建的复习点。可到资料原页阅读，或进入题型精讲。"}</div><div class="context-actions"><a class="btn-secondary" href="#dashboard">回今日</a><a class="btn-secondary" href="${escapeHtml(routeHash(defaultRoute("source", courseId)))}">去资料</a><a class="btn-primary" href="${escapeHtml(routeHash(defaultRoute("practice", courseId)))}">去习题</a></div>`;
+      dom.root.innerHTML = `${header}<div class="empty-state">${route.reviewQueue ? "当前队列没有待复习点；这不等于全科掌握。可到试题板块做一次一题自测或错题回练。" : "当前课程没有已构建的复习点。可到资料原页阅读，或进入一次一题自测。"}</div><div class="context-actions"><a class="btn-secondary" href="${escapeHtml(routeHash(defaultRoute("source", courseId)))}">去资料</a><a class="btn-primary" href="${escapeHtml(routeHash(defaultRoute("practice", courseId)))}">去试题</a></div>`;
       return { view: "review", courseId, pointId: "" };
     }
 
@@ -1652,7 +1659,14 @@
   // ------------------------------ 题型精讲 ------------------------------
 
   function practiceSubnav(courseId, active) {
-    return `<div class="context-actions" style="margin:0 0 18px"><a class="${active === "types" ? "btn-primary" : "btn-secondary"}" href="${escapeHtml(routeHash({ view: "practice", courseId, practiceMode: "types", typeId: "", questionId: "" }))}">题型精讲</a><a class="${active === "self" ? "btn-primary" : "btn-secondary"}" href="${escapeHtml(routeHash({ view: "practice", courseId, practiceMode: "self", selfMode: "", chapterId: "", questionId: "" }))}">一次一题自测</a></div>`;
+    return `<div class="context-actions" style="margin:0 0 18px"><a class="${active === "self" ? "btn-primary" : "btn-secondary"}" href="${escapeHtml(routeHash({ view: "practice", courseId, practiceMode: "self", selfMode: "", chapterId: "", questionId: "" }))}">一次一题自测</a><a class="${active === "types" ? "btn-primary" : "btn-secondary"}" href="${escapeHtml(routeHash({ view: "practice", courseId, practiceMode: "types", typeId: "", questionId: "" }))}">题型精讲</a><a class="${active === "wrongbook" ? "btn-primary" : "btn-secondary"}" href="${escapeHtml(routeHash({ view: "practice", courseId, practiceMode: "wrongbook" }))}">错题回练</a></div>`;
+  }
+
+  function renderPracticeWrongbook(route) {
+    const courseId = route.courseId;
+    const header = `<header class="learning-header"><div><span class="eyebrow">03 · 试题 / 错题回练</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>错题只是试题的筛选结果：不看答案再测，仍从原题回源纠错。</p></div></header>`;
+    dom.root.innerHTML = `${header}${practiceSubnav(courseId, "wrongbook")}${window.StudyLoopUI.renderWrongbook(courseId)}`;
+    return { view: "practice", courseId, practiceMode: "wrongbook" };
   }
 
   function questionAnswer(question) {
@@ -1676,7 +1690,7 @@
       ...type,
       resolvedQuestions: [...new Set(list(type.question_ids).map(String))].map((id) => questionMap.get(id)).filter(Boolean),
     })).filter((type) => type.resolvedQuestions.length);
-    const header = `<header class="learning-header"><div><span class="eyebrow">03 · 习题</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>${escapeHtml(learn.practice_note || "默认进入题型精讲；答案与解析直接显示，自测则一次只作答一题。")}</p></div></header>${practiceSubnav(courseId, "types")}`;
+    const header = `<header class="learning-header"><div><span class="eyebrow">03 · 试题</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>${escapeHtml(learn.practice_note || "默认进入题型精讲；答案与解析直接显示，自测则一次只作答一题。")}</p></div></header>${practiceSubnav(courseId, "types")}`;
     if (!types.length) {
       dom.root.innerHTML = `${header}<div class="empty-state">当前课程没有带可靠答案或解析的精讲例题。未附答案的题目不会冒充精讲。</div>`;
       return { view: "practice", courseId, practiceMode: "types", typeId: "", questionId: "" };
@@ -1777,7 +1791,7 @@
     const index = await loadSelfIndex(courseId);
     if (version !== state.renderVersion) return null;
     const sets = list(index.sets).filter((set) => list(set.chapters).length);
-    const header = `<header class="learning-header"><div><span class="eyebrow">03 · 习题 / 一次一题自测</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>按题集和章节分片加载；无计时器，只有当前一道题。作答仅保存在本机。</p></div></header>${practiceSubnav(courseId, "self")}`;
+    const header = `<header class="learning-header"><div><span class="eyebrow">03 · 试题 / 一次一题自测</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>按题集和章节分片加载；无计时器，只有当前一道题。作答仅保存在本机。</p></div></header>${practiceSubnav(courseId, "self")}`;
     if (!sets.length) {
       dom.root.innerHTML = `${header}<div class="self-test-shell"><div class="empty-state">当前课程没有可分片加载的自测题。</div></div>`;
       return { view: "practice", courseId, practiceMode: "self", selfMode: "", chapterId: "", questionId: "" };
@@ -2303,10 +2317,12 @@
         updateConnectionStatus();
         return manifest;
       });
-      let initial = parseHash();
-      if (!initial) initial = parseHash(state.progress.lastHash);
+      const explicitInitial = parseHash();
+      let initial = explicitInitial || parseHash(state.progress.lastHash);
+      // 旧版可能把“今日”存为最后位置；仅在有书签时保留兼容页，普通打开直接进入复习点。
+      if (!explicitInitial && initial?.view === "dashboard") initial = null;
       const needsCourse = initial && !["dashboard", "wrongbook"].includes(initial.view);
-      if (!initial || (needsCourse && !isKnownCourse(initial.courseId))) initial = defaultRoute("dashboard", "");
+      if (!initial || (needsCourse && !isKnownCourse(initial.courseId))) initial = defaultRoute("review", defaultCourseId());
       window.history.replaceState(null, "", routeHash(initial));
       state.route = initial;
       renderCourseList();

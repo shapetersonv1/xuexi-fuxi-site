@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#173f35">
-  <meta name="description" content="以诊断—学习—检验—纠错—再测—调整连接资料、复习点与习题的学习闭环。">
-  <title>学习台｜今日 · 资料 · 复习点 · 习题 · 错题</title>
+  <meta name="description" content="四科真实资料的轻量学习台：只保留资料、复习点、试题三板块；闭卷回忆、作答纠错与错题回练都在主链内完成。">
+  <title>学习台｜资料 · 复习点 · 试题</title>
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
@@ -24,12 +24,10 @@
         <div class="brand-mark" aria-hidden="true">学</div>
         <div><strong>学习台</strong><span>读资料 · 懂知识 · 会解题</span></div>
       </div>
-      <nav class="primary-nav" aria-label="学习闭环主导航">
-        <button class="primary-nav-item" data-view="dashboard" id="nav-dashboard"><span class="nav-number">今</span><span><strong>今日</strong><small>先诊断，再决定下一步</small></span></button>
-        <button class="primary-nav-item" data-view="source" id="nav-source"><span class="nav-number">01</span><span><strong>资料</strong><small>按章节读当前页</small></span></button>
-        <button class="primary-nav-item" data-view="review" id="nav-review"><span class="nav-number">02</span><span><strong>复习点</strong><small>先自忆，再评分调度</small></span></button>
-        <button class="primary-nav-item" data-view="practice" id="nav-practice"><span class="nav-number">03</span><span><strong>习题</strong><small>检验与迁移，不只看解</small></span></button>
-        <button class="primary-nav-item" data-view="wrongbook" id="nav-wrongbook"><span class="nav-number">错</span><span><strong>错题</strong><small>纠错后跨日再测</small></span></button>
+      <nav class="primary-nav" aria-label="三板块主导航">
+        <button class="primary-nav-item" data-view="source" id="nav-source"><span class="nav-number">01</span><span><strong>资料</strong><small>需要时回到当前原页</small></span></button>
+        <button class="primary-nav-item" data-view="review" id="nav-review"><span class="nav-number">02</span><span><strong>复习点</strong><small>先闭卷回忆，再核对</small></span></button>
+        <button class="primary-nav-item" data-view="practice" id="nav-practice"><span class="nav-number">03</span><span><strong>试题</strong><small>先作答，再解析与回练</small></span></button>
       </nav>
       <div class="sidebar-section-heading">当前学习课程</div>
       <div class="course-list" id="course-list"></div>
@@ -52,12 +50,10 @@
     </main>
   </div>
 
-  <nav class="mobile-tabbar" aria-label="手机端学习闭环导航">
-    <button data-view="dashboard"><span aria-hidden="true">今</span>今日</button>
+  <nav class="mobile-tabbar" aria-label="手机端三板块导航">
     <button data-view="source"><span aria-hidden="true">▤</span>资料</button>
-    <button data-view="review"><span aria-hidden="true">◎</span>复习</button>
-    <button data-view="practice"><span aria-hidden="true">✎</span>习题</button>
-    <button data-view="wrongbook"><span aria-hidden="true">↻</span>错题</button>
+    <button data-view="review"><span aria-hidden="true">◎</span>复习点</button>
+    <button data-view="practice"><span aria-hidden="true">✎</span>试题</button>
   </nav>
   <button class="sidebar-scrim" id="sidebar-scrim" aria-label="关闭课程导航" hidden></button>
 
