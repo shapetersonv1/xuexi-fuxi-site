@@ -1,6 +1,6 @@
 /* 学习台三内容板块与学习控制闭环：轻量核心包预缓存，重资源访问后缓存。 */
 const CACHE_PREFIX = "daoshengyi-learning-";
-const CACHE_NAME = "daoshengyi-learning-v1-67daa48deb80bd00";
+const CACHE_NAME = "daoshengyi-learning-v1-d4a4c2227a813559";
 const CORE_ASSETS = [
   "./", "./index.html", "./styles.css", "./learning.css", "./app.js",
   "./learning.js", "./progress.js", "./loop-store.js", "./loop-ui.js",

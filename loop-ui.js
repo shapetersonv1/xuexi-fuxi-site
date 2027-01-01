@@ -222,7 +222,10 @@
   }
   function referenceBlock(entry) {
     const q = entry.question;
-    return `<div class="loop-reference"><div class="loop-evidence-line"><span>${esc(sourceLabel(entry))}</span><span>${esc(answerStatusLabel(q))}</span></div><h3>参考答案与出处边界</h3><div>${plain(q.answer_md)}</div>${q.explanation_md ? `<details><summary>查看解析/来源说明</summary><p>${plain(q.explanation_md)}</p></details>` : ""}<p class="loop-fine-print">参考答案的来源与校订状态如上。教师材料、教材、训练整理和公开延伸不互相冒充；OCR 待校订时应回原页图核对。</p></div>`;
+    const pointIds = Array.isArray(q.review_point_ids) ? q.review_point_ids : [];
+    const pointLinks = pointIds.map(pointId => `<a class="btn-secondary" href="#review/${encodeURIComponent(entry.courseId || session.courseId)}/point/${encodeURIComponent(pointId)}">回复习点 · ${esc((q.review_point_titles || {})[pointId] || pointId)}</a>`).join("");
+    const source = ctx.sourceRef ? ctx.sourceRef(q) : null;
+    return `<div class="loop-reference"><div class="loop-evidence-line"><span>${esc(sourceLabel(entry))}</span><span>${esc(answerStatusLabel(q))}</span></div><h3>参考答案与出处边界</h3><div>${plain(q.answer_md)}</div>${q.explanation_md ? `<details><summary>查看解析/来源说明</summary><p>${plain(q.explanation_md)}</p></details>` : ""}<p class="loop-fine-print">参考答案的来源与校订状态如上。教师材料、教材、训练整理和公开延伸不互相冒充；OCR 待校订时应回原页图核对。</p><div class="question-return-links">${pointLinks}${source ? `<button class="btn-secondary" data-loop-action="session-source">回原资料页核对</button>` : `<button class="btn-secondary" disabled>无可靠原页映射 · 不猜页</button>`}</div></div>`;
   }
   function selfRating(entry) {
     const q = entry.question;
@@ -370,6 +373,12 @@
       else if (action === "submit-mock") { if (confirm("确定交卷吗？交卷后将显示参考并进入纠错。")) submitMock(); }
       else if (action === "mock-next-review") advanceMockReview();
       else if (action === "leave-session") nav(sessionReturnHash());
+      else if (action === "session-source") {
+        const entry = currentEntry(), source = entry && ctx.sourceRef ? ctx.sourceRef(entry.question) : null;
+        if (!source) throw new Error("本题没有可靠原页映射");
+        saveSession();
+        nav(await ctx.evidenceRoute(session.courseId, source));
+      }
       else if (action === "selftest-rate") rateSelfTest(button.dataset.questionId, button.dataset.rating);
       else if (action === "done-task") { store().markTask(button.dataset.taskId); ctx.refresh(); }
       else if (action === "export") store().export();
