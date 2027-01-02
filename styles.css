@@ -211,6 +211,9 @@ button:disabled { cursor: not-allowed; opacity: .42; }
 .pitfall-box p, .answer-box p, .note-box p { margin: 5px 0; }
 .lesson-actions { display: flex; flex-wrap: wrap; gap: 9px; padding-top: 20px; border-top: 1px solid var(--line); }
 .self-explain-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; padding: 10px 13px; border-radius: 10px; background: var(--surface-soft); color: var(--muted); font-size: 12px; }
+.review-key-hints { display: block; margin-top: 5px; color: var(--faint); font-size: 11px; line-height: 1.9; overflow-wrap: anywhere; }
+.review-key-hints kbd { margin-inline: 2px; }
+.button-key { margin-left: 7px; }
 .teach-hidden .teach-content { display: none; }
 .review-position-bar { position: sticky; top: 8px; z-index: 6; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: -8px -8px 18px; padding: 10px; border: 1px solid var(--line-strong); border-radius: 11px; background: rgba(251,252,250,.97); box-shadow: 0 4px 14px rgba(24,36,32,.07); }
 .review-position-bar > div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
@@ -390,6 +393,7 @@ button:disabled { cursor: not-allowed; opacity: .42; }
   .lesson-article > h2 { font-size: 22px; }
   .review-position-bar { top: 62px; margin-inline: -4px; }
   .review-position-bar kbd, .review-position-bar small { display: none; }
+  .review-key-hints, .button-key { display: none; }
   .review-position-actions { width: 100%; }
   .review-position-actions > * { flex: 1 1 140px; }
   .review-primary-page > a { padding: 6px; }

@@ -1164,7 +1164,15 @@
         : `原生文字 ${book.native_text_pages || 0} 页 · 无文字层页保留页图／PDF`;
       const coreReviewEvidence = learn?.stats?.textbook_review_evidence ?? learningBook.review_evidence_count ?? 0;
       const coreQuestionEvidence = learn?.stats?.textbook_question_evidence ?? learningBook.question_evidence_count ?? 0;
-      const evidenceStatus = `当前核心链教材页证：复习点 ${coreReviewEvidence}/${list(learn.review_points).length} · 核心题 ${coreQuestionEvidence}/${list(learn.questions).length}`;
+      const corePoints = list(learn.review_points);
+      const primaryCounts = {};
+      for (const point of corePoints) {
+        const kind = primarySourceRef(point)?.kind || "unresolved";
+        primaryCounts[kind] = (primaryCounts[kind] || 0) + 1;
+      }
+      const primaryStatus = Object.entries(primaryCounts)
+        .map(([kind, count]) => `${kind === "unresolved" ? "原页待核" : evidenceKindLabel(kind)} ${count}/${corePoints.length}`).join(" · ");
+      const evidenceStatus = `复习点主页面：${primaryStatus || "待核"}；教材页只作回读佐证：复习点 ${coreReviewEvidence}/${corePoints.length} · 核心题 ${coreQuestionEvidence}/${list(learn.questions).length}`;
       return `<section class="textbook-shelf" data-textbook-source="${escapeHtml(book.source_id)}">
         <div class="textbook-shelf-heading"><div><span class="eyebrow">课程指定原书 · ${coverage.complete ? "全书页数据已接入" : "页数据覆盖待补"}</span><h2>${escapeHtml(book.title)}</h2><p>${escapeHtml([book.authors, book.edition, book.isbn ? `ISBN ${book.isbn}` : ""].filter(Boolean).join(" · "))}</p></div><div class="textbook-shelf-actions"><a class="btn-ghost" href="${escapeHtml(readRoute)}">从原书第 1 个物理页阅读</a>${pdf ? `<a class="btn-primary original-textbook-pdf-link" href="${escapeHtml(pdf)}" target="_blank" rel="noopener noreferrer">完整原书 PDF ↗</a>` : ""}</div></div>
         <div class="textbook-coverage" aria-label="原书接入覆盖"><span><strong>${coverage.unique_physical_pages || 0}/${book.physical_pages}</strong> 物理页记录</span><span><strong>${coverage.image_pages || 0}/${book.physical_pages}</strong> 页图</span><span><strong>${coverage.searchable_pages || 0}</strong> 页可全文检索</span><span><strong>${chapters.filter((chapter) => chapter.role === "chapter").length}</strong> 正文章目录</span></div>
@@ -1665,7 +1673,7 @@
       ? `<a class="btn-primary ${extraClass}" data-review-step="next" href="${escapeHtml(window.StudyLoopUI.reviewPointRoute(courseId, next.id))}">下一个复习点 →</a>`
       : `<button type="button" class="btn-primary ${extraClass}" data-review-step="next" disabled>下一个复习点 →</button>`;
     const coreSection = pagePrimary
-      ? `<section class="lesson-section teach-content review-page-section"><h3><span class="section-index">01</span>本题核心原页</h3>${renderPrimaryPage(point)}<details class="review-reading-guide" open><summary>这页看什么 · 教师参考与答案边界</summary><div class="prose" id="review-core"></div></details><details class="review-all-evidence"><summary>其他关联原页、摘录与来源信息</summary>${renderEvidencePanel(point, learn)}${textbookEvidenceBlock(point.textbook_evidence)}</details></section>`
+      ? `<section class="lesson-section teach-content review-page-section"><h3><span class="section-index">01</span>本题核心原页${primarySource ? ` · ${escapeHtml(evidenceKindLabel(primarySource.kind))}` : ""}</h3>${renderPrimaryPage(point)}<details class="review-reading-guide" open><summary>这页看什么 · 教师参考与答案边界</summary><div class="prose" id="review-core"></div></details><details class="review-all-evidence"><summary>其他关联原页、摘录与来源信息</summary>${renderEvidencePanel(point, learn)}${textbookEvidenceBlock(point.textbook_evidence)}</details></section>`
       : `<section class="lesson-section teach-content"><h3><span class="section-index">01</span>核心讲解</h3><div class="prose" id="review-core"></div>${renderEvidencePanel(point, learn)}${textbookEvidenceBlock(point.textbook_evidence)}</section>`;
 
     dom.root.innerHTML = `${header}
@@ -1687,7 +1695,7 @@
             <span class="eyebrow">${escapeHtml(chapter.title)}${pagePrimary ? " · 核心题对应原页" : ""}</span>
             <h2>${escapeHtml(point.title)}</h2>
             <div class="lesson-meta">${point.tag ? `<span class="meta-chip">${escapeHtml(point.tag)}</span>` : ""}${profile?.title ? `<span class="meta-chip">${escapeHtml(profile.title)}</span>` : ""}</div>
-            <div class="self-explain-bar"><span>${pagePrimary ? "先遮住原页与讲解，独立回忆；核对时再恢复。" : "先遮住讲解，尝试口头复述；再打开核对。"}</span><button type="button" class="btn-secondary" id="recall-toggle" aria-pressed="true">${pagePrimary ? "显示原页与讲解，核对自忆" : "显示讲解，核对自忆"}</button></div>
+            <div class="self-explain-bar"><span>${pagePrimary ? "先遮住原页与讲解，独立回忆；核对时再恢复。" : "先遮住讲解，尝试口头复述；再打开核对。"}<small class="review-key-hints"><kbd>空格</kbd>显示／遮挡 · <kbd>O</kbd>回原页 · <kbd>1–4</kbd>揭示后评分 · <kbd>←</kbd><kbd>→</kbd>切换复习点</small></span><button type="button" class="btn-secondary" id="recall-toggle" title="快捷键：空格" aria-keyshortcuts="Space" aria-pressed="true">${pagePrimary ? "显示原页与讲解，核对自忆" : "显示讲解，核对自忆"}</button></div>
             ${coreSection}
             ${pagePrimary ? "" : `<section class="lesson-section teach-content"><h3><span class="section-index">02</span>怎么理解</h3>${profile ? `<p class="muted">${escapeHtml(profile.description || profile.short || "")}</p>${steps.length ? `<ol class="method-list">${steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : `<div class="note-box">当前题型配置没有提供理解步骤，不另行编造。</div>`}` : `<div class="note-box">当前复习点没有可靠的 type_profiles 配置，不另行编造理解步骤。</div>`}</section>`}
             ${point.pitfalls_md ? `<section class="lesson-section teach-content"><h3><span class="section-index">${pagePrimary ? "02" : "03"}</span>明确存在的易错边界</h3><div class="pitfall-box prose" id="review-pitfalls"></div></section>` : ""}
@@ -1695,7 +1703,7 @@
             <div id="review-rating">${window.StudyLoopUI.reviewControls(point, true)}</div>
             <div class="lesson-actions">
               ${previousControl()}${nextControl()}
-              ${sourceAvailable ? `<button type="button" class="btn-secondary" id="review-source-button">回${escapeHtml(evidenceKindLabel(primarySource.kind))} · ${escapeHtml(evidencePageLabel(primarySource))}</button>` : ""}
+              ${sourceAvailable ? `<button type="button" class="btn-secondary" id="review-source-button" title="快捷键：O" aria-keyshortcuts="O">回${escapeHtml(evidenceKindLabel(primarySource.kind))} · ${escapeHtml(evidencePageLabel(primarySource))}<kbd class="button-key">O</kbd></button>` : ""}
             </div>
           </article>
         </main>
@@ -2401,17 +2409,43 @@
         closeSidebar();
         return;
       }
-      if (!["ArrowLeft", "ArrowRight"].includes(event.key) || event.defaultPrevented
-          || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
-          || state.route?.view !== "review" || document.querySelector("dialog[open]")) return;
+      if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+          || event.repeat || state.route?.view !== "review" || document.querySelector("dialog[open]")) return;
       const target = event.target;
       if (target instanceof Element && (target.isContentEditable
           || target.closest("input, textarea, select, [contenteditable='true'], [role='textbox']"))) return;
-      const direction = event.key === "ArrowLeft" ? "previous" : "next";
-      const link = document.querySelector(`a[data-review-step="${direction}"]`);
-      if (!link) return;
-      event.preventDefault();
-      go(link.getAttribute("href"));
+      if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
+        const direction = event.key === "ArrowLeft" ? "previous" : "next";
+        const link = document.querySelector(`a[data-review-step="${direction}"]`);
+        if (!link) return;
+        event.preventDefault();
+        go(link.getAttribute("href"));
+        return;
+      }
+      // 复习点主操作同样可键盘完成：空格显示/遮挡，O 回原页，数字键按揭示后的评分按钮。
+      // 只有空格需要避开按钮/链接焦点（原生激活已等价于点击）；O 与数字键没有这种冲突，
+      // 因此鼠标点过“显示讲解”后不按 Tab、直接按 O 或数字评分也必须生效。
+      const onNativeControl = target instanceof Element && Boolean(target.closest("button, a"));
+      if ((event.key === " " || event.code === "Space") && !onNativeControl) {
+        const toggle = $("recall-toggle");
+        if (!toggle) return;
+        event.preventDefault();
+        toggle.click();
+        return;
+      }
+      if (event.key.toLocaleLowerCase() === "o") {
+        const sourceButton = $("review-source-button");
+        if (!sourceButton) return;
+        event.preventDefault();
+        sourceButton.click();
+        return;
+      }
+      if (/^[1-4]$/.test(event.key)) {
+        const ratingButton = document.querySelector(`[data-loop-action="rate-review"][data-rating="${event.key}"]`);
+        if (!ratingButton) return;
+        event.preventDefault();
+        ratingButton.click();
+      }
     });
     window.addEventListener("hashchange", () => renderCurrentRoute());
     window.addEventListener("online", updateConnectionStatus);
