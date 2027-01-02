@@ -432,7 +432,7 @@
       if (active) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
-    const viewNames = { dashboard: "今日", source: "资料", review: "复习点", practice: "试题", wrongbook: "错题再测", session: "限时训练" };
+    const viewNames = { dashboard: "复习", source: "资料", review: "复习地图", practice: "实战", wrongbook: "错题再测", session: "限时训练" };
     const course = route.courseId ? courseLabel(route.courseId) : "四科学习控制";
     dom.topbarCourse.textContent = `${course} · ${viewNames[route.view] || "学习"}`;
     renderCourseList();
@@ -453,8 +453,8 @@
   }
 
   function homeRoute(courseId = defaultCourseId()) {
-    // 毛概保留理论复习点首屏；其余三科从真实核心题进入，原页与复习点负责解惑。
-    return defaultRoute(courseId === "maogai_2023" ? "review" : "practice", courseId);
+    // 首屏是双向行动控制层，而不是按课程串行打开资料或固定题集。
+    return defaultRoute("dashboard", courseId);
   }
 
   function parseHash(hash = window.location.hash) {
@@ -618,6 +618,10 @@
   function goCourse(courseId) {
     if (!isKnownCourse(courseId)) return;
     const current = state.route || defaultRoute("source", courseId);
+    if (current.view === "dashboard") {
+      go({ view: "review", courseId, pointId: "", reviewQueue: "smart" });
+      return;
+    }
     const positionKey = current.practiceMode === "self" ? "self" : current.practiceMode === "wrongbook" ? "wrongbook" : current.view;
     const remembered = parseHash(state.progress.positions[courseId]?.[positionKey] || "");
     if (remembered?.courseId === courseId && remembered.view === current.view
@@ -1608,15 +1612,21 @@
     };
   }
 
+  function reviewSubnav(courseId, active) {
+    const queueLink = (mode, label) => `<a class="${active === mode ? "btn-primary" : "btn-secondary"}" href="#review/${encodeURIComponent(courseId)}/queue/${mode}">${label}</a>`;
+    return `<nav class="context-actions practice-core-subnav" aria-label="复习方式"><a class="btn-secondary" href="#dashboard">行动首页</a>${queueLink("smart", "智能一轮")}${queueLink("weak", "只打红黄")}${active === "repair" ? queueLink("repair", "失败补漏") : ""}<a class="${active === "map" ? "btn-primary" : "btn-secondary"}" href="#review/${encodeURIComponent(courseId)}">复习地图</a></nav>`;
+  }
+
   function renderReview(route, learn) {
     const allPoints = list(learn.review_points).filter((point) => point?.id);
     const courseId = route.courseId;
     state.courseData.set(courseId, { points: allPoints, learn });
     const points = window.StudyLoopUI.filterReviewPoints(courseId, allPoints, route.reviewQueue || "");
-    const header = `<header class="learning-header"><div><span class="eyebrow">02 · 复习点</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>${escapeHtml(learn.headline || "一次理解一个复习点，再迁移到关联例题。")}</p></div></header>`;
+    const queueTitle = route.reviewQueue === "repair" ? "失败补漏 · 修完后回原错题再测" : route.reviewQueue === "weak" ? "只打红黄 · 最近独立回忆优先" : route.reviewQueue === "smart" ? "智能一轮 · 到期红黄 → 新点 → 到期绿灯" : "复习地图 · 阅读不计为已提取";
+    const header = `<header class="learning-header"><div><span class="eyebrow">01 · 复习 / ${escapeHtml(queueTitle)}</span><h1>${escapeHtml(courseLabel(courseId))}</h1><p>${escapeHtml(learn.headline || "先遮住讲解独立回忆，再按真实结果补漏和调度。")}</p></div></header>${reviewSubnav(courseId, route.reviewQueue || "map")}`;
     if (!points.length) {
-      dom.root.innerHTML = `${header}<div class="empty-state">${route.reviewQueue ? "当前队列没有待复习点；这不等于全科掌握。可到试题板块做一次一题自测或错题回练。" : "当前课程没有已构建的复习点。可到资料原页阅读，或进入一次一题自测。"}</div><div class="context-actions"><a class="btn-secondary" href="${escapeHtml(routeHash(defaultRoute("source", courseId)))}">去资料</a><a class="btn-primary" href="${escapeHtml(routeHash(defaultRoute("practice", courseId)))}">去试题</a></div>`;
-      return { view: "review", courseId, pointId: "" };
+      dom.root.innerHTML = `${header}<div class="empty-state">${route.reviewQueue === "repair" ? "当前没有带已核验复习点映射的未稳错题。没有映射时不猜测；可直接回原错题再测。" : route.reviewQueue ? "当前队列没有待复习点；这不等于全科掌握。可回行动首页，由最新证据重新排队。" : "当前课程没有已构建的复习点。可到资料原页阅读，或进入一次一题自测。"}</div><div class="context-actions"><a class="btn-secondary" href="#dashboard">回行动首页</a><a class="btn-primary" href="${escapeHtml(routeHash(defaultRoute("practice", courseId)))}">去实战</a></div>`;
+      return { view: "review", courseId, pointId: "", reviewQueue: route.reviewQueue || "" };
     }
 
     const point = points.find((item) => item.id === route.pointId) || points[0];
@@ -1916,6 +1926,7 @@
     const sourceViaReview = !questionPrimarySource && Boolean(primarySource);
     const sourceAvailable = Boolean(primarySource);
     const feedbackUnlocked = Boolean((auto && checked) || (!auto && revealed) || (noAnswer && savedAt));
+    const repairAvailable = list(state.loopStore.loop.wrongBook[storageKey]?.reviewPointIds).length > 0 && Boolean(state.loopStore.loop.wrongBook[storageKey]?.open);
     const coreSetOptions = sets.filter((item) => item.core).map((item) => `<option value="${escapeHtml(item.mode || item.id)}" ${item === set ? "selected" : ""}>${escapeHtml(item.title || item.mode || item.id)}（${item.count || 0}）</option>`).join("");
     const extraSetOptions = sets.filter((item) => !item.core).map((item) => `<option value="${escapeHtml(item.mode || item.id)}" ${item === set ? "selected" : ""}>${escapeHtml(item.title || item.mode || item.id)}（${item.count || 0}）</option>`).join("");
     const setOptions = `${coreSetOptions}${extraSetOptions ? `<optgroup label="按需补充 · 非默认主链">${extraSetOptions}</optgroup>` : ""}`;
@@ -1944,7 +1955,8 @@
     }
     resultHtml += window.StudyLoopUI.selfTestControls(loopDetails, Boolean(showReference && savedAt));
     if (feedbackUnlocked) {
-      resultHtml += `<section class="question-return-panel"><h3>本题对应复习点与原页</h3><p>答错或不确定时，先回对应点核对；随后关上答案，从空白重新作答。</p><div class="question-return-links">
+      resultHtml += `<section class="question-return-panel"><h3>从作答结果决定下一步</h3><p>${repairAvailable ? "本题已留下失败证据：先沿已核验映射补漏，再回原题独立再测；补漏不会自动清错题。" : "可回对应点核对；随后关上答案，从空白重新作答。没有已核验映射时不猜测。"}</p><div class="question-return-links">
+        ${repairAvailable ? `<a class="btn-primary" href="#review/${encodeURIComponent(courseId)}/queue/repair">按本次失败先补漏</a><a class="btn-secondary" href="#practice/${encodeURIComponent(courseId)}/wrongbook">补漏后回原题再测</a>` : ""}
         ${relatedPoints.map((point) => `<a class="btn-secondary" href="${escapeHtml(window.StudyLoopUI.reviewPointRoute(courseId, point.id))}">回复习点 · ${escapeHtml(point.title)}</a>`).join("")}
         ${sourceAvailable ? `<button type="button" class="btn-secondary" id="self-source">${sourceViaReview ? "回复习点所引" : "回"}${escapeHtml(evidenceKindLabel(primarySource.kind))} · ${escapeHtml(evidencePageLabel(primarySource))}</button>` : `<button type="button" class="btn-secondary" disabled>无可靠原页映射 · 不猜页</button>`}
         ${reference || checked ? `<button type="button" class="btn-ghost" id="self-reattempt">清空本题作答，闭上答案再答</button>` : ""}
@@ -2438,13 +2450,8 @@
         return manifest;
       });
       const explicitInitial = parseHash();
-      let initial = explicitInitial || parseHash(state.progress.lastHash);
-      // 旧版可能把“今日”存为最后位置；仅保留显式书签兼容，普通打开进入本课程核心任务。
-      if (!explicitInitial && initial?.view === "dashboard") initial = null;
-      if (!explicitInitial && initial?.view === "practice"
-          && (initial.practiceMode !== "self" || !["", "core"].includes(text(initial.selfMode)))) {
-        initial = defaultRoute("practice", initial.courseId || defaultCourseId());
-      }
+      // 普通打开总先回答“现在做什么”；显式深链与刷新仍恢复原目标，导航内另保留各课程位置。
+      let initial = explicitInitial || homeRoute(defaultCourseId());
       const needsCourse = initial && !["dashboard", "wrongbook"].includes(initial.view);
       if (!initial || (needsCourse && !isKnownCourse(initial.courseId))) initial = homeRoute(defaultCourseId());
       window.history.replaceState(null, "", routeHash(initial));

@@ -54,7 +54,7 @@
     if (task.kind === "mock") return `#session/mock/${encodeURIComponent(task.courseId)}`;
     return task.route;
   }
-  function taskIcon(kind) { return { diagnostic: "诊", review: "忆", learn: "学", retest: "错", transfer: "测", mock: "卷" }[kind] || "学"; }
+  function taskIcon(kind) { return { diagnostic: "诊", repair: "补", review: "忆", learn: "学", retest: "错", transfer: "测", mock: "卷" }[kind] || "学"; }
 
   function init(context, learningConfig) {
     ctx = context; config = learningConfig || {}; loadSession();
@@ -93,22 +93,25 @@
       <div class="loop-task-index">${taskIcon(task.kind)}</div><div class="loop-task-copy"><div class="loop-task-meta">第 ${index + 1} 项 · 约 ${task.minutes} 分钟 · ${esc(courseName(task.courseId))}</div>
       <h3>${esc(task.title)}</h3><p>${esc(task.why)}</p><div class="loop-task-actions"><a class="action-primary" href="${esc(routeForTask(task))}">开始这一项</a><button class="button-quiet" data-loop-action="done-task" data-task-id="${esc(task.id)}">今天暂缓/已完成</button></div></div></article>`).join("") : `<div class="loop-empty"><h3>今日预算内没有新的待办</h3><p>这不等于已经掌握。可提高每日时间预算，或到习题板块做一次跨章变式检验。</p></div>`;
     return `<section class="loop-dashboard">
-      <div class="loop-hero"><div><span class="eyebrow">诊断 → 学习 → 检验 → 纠错 → 再测 → 调整</span><h1>今天先做什么，由作答证据决定</h1><p>空记录不代表零掌握，翻页和看答案也不代表已学会。先闭卷取样，再让错误、到期复习与考期共同排队。</p></div>
-      <div class="loop-hero-actions"><a class="action-primary" href="#session/diagnostic/${esc(ctx.coreIds()[0] || "")}">从 AI 冷启动诊断开始</a><button data-loop-action="export">导出完整进度</button></div></div>
+      <div class="loop-hero"><div><span class="eyebrow">正向提取 + 反向诊断 · 每轮重新排队</span><h1>现在先做什么，由最新证据决定</h1><p>空记录不代表零掌握，诊断也不是开始学习的门票。主动回忆与实战可以向前推进；答错后则沿已核验映射反向补漏，再回原题验证。</p></div>
+      <div class="loop-hero-actions"><a class="action-primary" href="${esc(plan.tasks[0] ? routeForTask(plan.tasks[0]) : `#review/${ctx.coreIds()[0] || ""}/queue/smart`)}">开始当前最优先项</a><button data-loop-action="export">导出完整进度</button></div></div>
       <div class="loop-boundary"><strong>当前记录边界</strong><span>${esc(store().server.status)}</span><button data-loop-action="sync">立即同步</button><label class="loop-import-label">导入备份<input type="file" accept="application/json,.json" data-loop-import hidden></label></div>
       <div class="loop-metrics" aria-label="学习事件概况"><div><strong>${attemptsToday}</strong><span>今日独立作答/评分事件</span></div><div><strong>${diagnosticCount}</strong><span>已完成的小样本诊断</span></div><div><strong>${due.length}</strong><span>到期回忆卡</span></div><div><strong>${openWrong.length}</strong><span>尚未跨日稳定的错题</span></div></div>
+      <nav class="context-actions" aria-label="直接进入单科主动回忆"><span class="eyebrow">不等诊断，也可以直接开始：</span>${ctx.coreIds().map(courseId => `<a class="btn-secondary" href="#review/${esc(courseId)}/queue/smart">${esc(courseName(courseId))} · 智能一轮</a>`).join("")}</nav>
       <div class="loop-dashboard-grid"><div><div class="loop-section-heading"><div><span class="eyebrow">动态任务，不是旧课表</span><h2>今日建议 · ${plan.usedMinutes}/${plan.budget} 分钟</h2></div><label>每日净学习 <input type="number" min="20" max="1440" step="30" value="${loop.settings.dailyMinutes}" data-loop-setting="dailyMinutes"> 分钟</label></div><div class="loop-task-list">${tasks}</div></div>
       <aside class="loop-side-panel"><h2>固定考程</h2>${examCards}<p class="loop-fine-print">考程来自本地清单（核对日 ${esc(config.verified_on || "待核")}）。任务分值、时限与顺序是训练设置，不是官方考制。</p><a href="#wrongbook">打开错题账本</a><button data-loop-action="export">备份学习事件与旧版记录</button></aside></div>
-      <details class="loop-method"><summary>为什么不是“资料→复习点→习题”读完就算？</summary><p>资料用于定位与纠错；复习点用于无提示回忆；习题用于检验和迁移。每一次作答、揭示答案、自评和再测分别记录。错题需在不同日期两次再测成功才暂稳，之后答错会重新打开。这里的数字只描述学习事件，不是掌握率。</p></details>
+      <details class="loop-method"><summary>双层学习怎样运转？</summary><p><strong>正向层：</strong>看地图、遮住答案主动回忆、按红黄绿补漏，再用实战检查迁移。<strong>反向层：</strong>作答失败只沿题目已有的复习点映射生成补漏任务；补漏不会自动清错题，必须回到原题再测。错题需在不同日期两次再测成功才暂稳，之后答错会重新打开。每次作答、揭示答案、自评和再测分别记录，不把数字包装成掌握率。</p></details>
     </section>`;
   }
 
   function filterReviewPoints(courseId, points, mode) {
     if (!mode) return points;
-    const key = `${courseId}/${mode}`;
+    const repairIds = mode === "repair" ? StudyLoop.repairPointIds(store().loop, courseId) : [];
+    const key = `${courseId}/${mode}/${repairIds.join(",")}`;
     if (!reviewSession || reviewSession.key !== key) {
       const queue = StudyLoop.buildReviewQueue(points, store().loop.reviewCards, {
-        courseId, mode, now: new Date().toISOString(), newLimit: store().loop.settings.newPointsPerDay
+        courseId, mode, now: new Date().toISOString(), newLimit: store().loop.settings.newPointsPerDay,
+        sessionLimit: 12, repairPointIds: repairIds
       });
       reviewSession = { key, ids: queue.map(entry => entry.point.id) };
     }
@@ -122,8 +125,8 @@
   function reviewControls(point, concealed) {
     if (!point) return "";
     if (concealed) return `<div class="loop-rating-panel"><strong>第二步：先脱离讲解回忆</strong><p>能说出多少、哪里卡住，先口头或纸上作答。揭示讲解后再按真实回忆质量评分。</p></div>`;
-    return `<div class="loop-rating-panel"><strong>回忆质量评分 · 将进入间隔队列</strong><p>评分的是刚才无提示回忆，不是看完讲解后的“眼熟”。单纯翻页不生成记忆卡。</p><div class="loop-rating-buttons">
-      <button data-loop-action="rate-review" data-rating="1" data-point-id="${esc(point.id)}">1 不会/答错</button><button data-loop-action="rate-review" data-rating="2" data-point-id="${esc(point.id)}">2 很勉强</button><button data-loop-action="rate-review" data-rating="3" data-point-id="${esc(point.id)}">3 基本回忆</button><button data-loop-action="rate-review" data-rating="4" data-point-id="${esc(point.id)}">4 独立完整</button></div></div>`;
+    return `<div class="loop-rating-panel"><strong>刚才的独立回忆是什么颜色？</strong><p>评分的是揭晓前的无提示回忆，不是看完讲解后的“眼熟”。单纯翻页不生成记忆卡；刚看答案后的补说也不能直接刷绿。</p><div class="loop-rating-buttons">
+      <button data-loop-action="rate-review" data-rating="1" data-point-id="${esc(point.id)}">🔴 红 · 空白或核心错误</button><button data-loop-action="rate-review" data-rating="2" data-point-id="${esc(point.id)}">🟡 黄 · 磕巴或漏要点</button><button data-loop-action="rate-review" data-rating="4" data-point-id="${esc(point.id)}">🟢 绿 · 顺畅且核心完整</button></div></div>`;
   }
   function rateReview(pointId, rating) {
     const route = ctx.state().route, data = ctx.state().courseData.get(route.courseId);
@@ -137,16 +140,29 @@
     const points = filterReviewPoints(route.courseId, data.points, route.reviewQueue);
     const index = points.findIndex(item => item.id === pointId);
     if (route.reviewQueue && index >= 0 && index + 1 < points.length) nav(reviewPointRoute(route.courseId, points[index + 1].id));
-    else if (route.reviewQueue) { ctx.toast("本轮队列已评完；下一步做一次一题自测"); nav(`#practice/${encodeURIComponent(route.courseId)}/self`); }
-    else ctx.refresh();
+    else if (route.reviewQueue) {
+      reviewSession = null;
+      if (route.reviewQueue === "repair") {
+        ctx.toast("补漏评分已保存；错题仍保留，现在回到原题独立再测");
+        nav(wrongbookRoute(route.courseId));
+      } else {
+        ctx.toast("本轮评分已保存；下一步由最新回忆与错误证据重新排队");
+        nav("#dashboard");
+      }
+    } else ctx.refresh();
   }
 
   function renderWrongbook(courseId) {
     const selectedCourse = courseId || ctx.coreIds()[0] || "";
     const entries = Object.entries(store().loop.wrongBook).filter(([, item]) => item.open && item.courseId === selectedCourse).sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt));
+    const repairIds = StudyLoop.repairPointIds(store().loop, selectedCourse);
     const courses = ctx.coreIds().map(id => `<a class="${id === selectedCourse ? "is-active" : ""}" href="${wrongbookRoute(id)}">${esc(courseName(id))}</a>`).join("");
-    const rows = entries.length ? entries.map(([key, item]) => `<article class="loop-wrong-card"><div><span class="eyebrow">${esc(courseName(item.courseId))} · ${esc(item.itemType)}</span><h3>${esc(item.itemId)}</h3><p>错误 ${item.misses} 次 · 再测成功日期：${item.successDates.length ? item.successDates.map(esc).join("、") : "尚无"}</p><small>${esc(item.sourceKind || "来源待核")} · ${esc(item.answerStatus || "答案状态待核")}</small></div><button class="action-primary" data-loop-action="retest" data-item-key="${esc(key)}">不看答案再测</button></article>`).join("") : `<div class="loop-empty"><h3>当前课程没有待稳错题</h3><p>没有记录不等于没有薄弱点。请先在一次一题自测中留下真实作答；只保存未判分草稿不会自动记为错题。</p><a class="action-primary" href="#practice/${esc(selectedCourse)}/self">去做一次一题自测</a></div>`;
-    return `<section class="loop-wrongbook"><div class="loop-page-head"><div><span class="eyebrow">试题内筛选 · 不是第四套学习系统</span><h2>错题回练 · 不同日期两次成功才暂稳</h2><p>一次答对只记录一次成功日期；同日重复作答不会凑成两次。再次答错会重新打开。</p></div></div><nav class="loop-chip-row" aria-label="按课程筛选错题">${courses}</nav><div class="loop-wrong-list">${rows}</div></section>`;
+    const rows = entries.length ? entries.map(([key, item]) => {
+      const mapped = (item.reviewPointIds || []).length;
+      const repair = mapped ? `<a class="btn-secondary" href="#review/${esc(selectedCourse)}/queue/repair">先补漏 · ${mapped} 个关联复习点</a>` : "";
+      return `<article class="loop-wrong-card"><div><span class="eyebrow">${esc(courseName(item.courseId))} · ${esc(item.itemType)}</span><h3>${esc(item.itemId)}</h3><p>错误 ${item.misses} 次 · 再测成功日期：${item.successDates.length ? item.successDates.map(esc).join("、") : "尚无"}</p><small>${esc(item.sourceKind || "来源待核")} · ${esc(item.answerStatus || "答案状态待核")}</small><p>${mapped ? "已带出错题中保存的复习点映射；补漏后仍需回原题验证。" : "没有已核验的复习点映射，只保留原题再测，不猜测关联。"}</p></div><div class="context-actions">${repair}<button class="action-primary" data-loop-action="retest" data-item-key="${esc(key)}">不看答案再测</button></div></article>`;
+    }).join("") : `<div class="loop-empty"><h3>当前课程没有待稳错题</h3><p>没有记录不等于没有薄弱点。请先在一次一题自测中留下真实作答；只保存未判分草稿不会自动记为错题。</p><a class="action-primary" href="#practice/${esc(selectedCourse)}/self">去做一次一题自测</a></div>`;
+    return `<section class="loop-wrongbook"><div class="loop-page-head"><div><span class="eyebrow">失败 → 补漏 → 原题再测 · 不是第四套学习系统</span><h2>错题回练 · 不同日期两次成功才暂稳</h2><p>一次答对只记录一次成功日期；同日重复作答不会凑成两次。再次答错会重新打开。</p>${repairIds.length ? `<a class="action-primary" href="#review/${esc(selectedCourse)}/queue/repair">先修本次失败涉及的 ${repairIds.length} 个复习点</a>` : ""}</div></div><nav class="loop-chip-row" aria-label="按课程筛选错题">${courses}</nav><div class="loop-wrong-list">${rows}</div></section>`;
   }
   async function findQuestion(courseId, itemId, preferredMode, preferredChapter) {
     const index = await ctx.loadSelfTestIndex(courseId);
@@ -223,9 +239,12 @@
   function referenceBlock(entry) {
     const q = entry.question;
     const pointIds = Array.isArray(q.review_point_ids) ? q.review_point_ids : [];
-    const pointLinks = pointIds.map(pointId => `<a class="btn-secondary" href="#review/${encodeURIComponent(entry.courseId || session.courseId)}/point/${encodeURIComponent(pointId)}">回复习点 · ${esc((q.review_point_titles || {})[pointId] || pointId)}</a>`).join("");
+    const courseId = entry.courseId || session.courseId;
+    const pointLinks = pointIds.map(pointId => `<a class="btn-secondary" href="#review/${encodeURIComponent(courseId)}/point/${encodeURIComponent(pointId)}">回复习点 · ${esc((q.review_point_titles || {})[pointId] || pointId)}</a>`).join("");
+    const failed = ["incorrect", "partial", "uncertain"].includes(session.graded[q.id]?.result);
+    const repairLink = failed && pointIds.length ? `<a class="action-primary" href="#review/${encodeURIComponent(courseId)}/queue/repair">按这次失败先补漏</a>` : "";
     const source = ctx.sourceRef ? ctx.sourceRef(q) : null;
-    return `<div class="loop-reference"><div class="loop-evidence-line"><span>${esc(sourceLabel(entry))}</span><span>${esc(answerStatusLabel(q))}</span></div><h3>参考答案与出处边界</h3><div>${plain(q.answer_md)}</div>${q.explanation_md ? `<details><summary>查看解析/来源说明</summary><p>${plain(q.explanation_md)}</p></details>` : ""}<p class="loop-fine-print">参考答案的来源与校订状态如上。教师材料、教材、训练整理和公开延伸不互相冒充；OCR 待校订时应回原页图核对。</p><div class="question-return-links">${pointLinks}${source ? `<button class="btn-secondary" data-loop-action="session-source">回原资料页核对</button>` : `<button class="btn-secondary" disabled>无可靠原页映射 · 不猜页</button>`}</div></div>`;
+    return `<div class="loop-reference"><div class="loop-evidence-line"><span>${esc(sourceLabel(entry))}</span><span>${esc(answerStatusLabel(q))}</span></div><h3>参考答案与出处边界</h3><div>${plain(q.answer_md)}</div>${q.explanation_md ? `<details><summary>查看解析/来源说明</summary><p>${plain(q.explanation_md)}</p></details>` : ""}<p class="loop-fine-print">参考答案的来源与校订状态如上。教师材料、教材、训练整理和公开延伸不互相冒充；OCR 待校订时应回原页图核对。</p><div class="question-return-links">${repairLink}${pointLinks}${source ? `<button class="btn-secondary" data-loop-action="session-source">回原资料页核对</button>` : `<button class="btn-secondary" disabled>无可靠原页映射 · 不猜页</button>`}</div></div>`;
   }
   function selfRating(entry) {
     const q = entry.question;
@@ -239,6 +258,7 @@
       sessionId: session.id, result, verification, rating: rating || (result === "correct" ? 3 : result === "incorrect" ? 1 : 0),
       confidence: Number(session.confidence[q.id] || 0), sourceKind: entry.setKind || q.source_kind || "unknown", answerStatus: answerStatus(q), evidenceStatus: q.trust || "unknown",
       setMode: entry.setMode, chapterId: entry.chapterId, retestOf: session.retestOf || "",
+      reviewPointIds: Array.isArray(q.review_point_ids) ? q.review_point_ids : [],
       durationSec: Math.max(0, Math.round((Date.now() - Date.parse(session.startedAt)) / 1000))
     });
     session.graded[q.id] = { result, verification, at: new Date().toISOString() }; saveSession();
@@ -300,7 +320,7 @@
     if (!session || session.kind !== kind || session.courseId !== route.courseId) {
       const title = kind === "diagnostic" ? "冷启动诊断" : kind === "mock" ? "限时综合训练" : "错题再测";
       const description = kind === "diagnostic" ? "跨章抽取 6 题，先闭卷作答。只建立小样本基线，不推断全科掌握率。" : kind === "mock" ? "使用训练题集计时作答，交卷后再揭示参考。题量、时限和结构均不是官方考制。" : "从错题账本选择一题开始；不会显示官方答案或自动推断掌握。";
-      return `<section class="loop-session-start"><a href="${kind === "retest" ? wrongbookRoute(route.courseId) : "#dashboard"}">${kind === "retest" ? "← 错题回练" : "← 兼容版今日"}</a><span class="eyebrow">${kind === "mock" ? "训练卷 · 非官方考试结构" : "闭卷优先"}</span><h1>${esc(courseName(route.courseId))} · ${title}</h1><p>${description}</p>${kind === "retest" ? `<a class="action-primary" href="${wrongbookRoute(route.courseId)}">去选择错题</a>` : `<button class="action-primary" data-loop-action="${kind === "mock" ? "start-mock" : "start-diagnostic"}" data-course-id="${esc(route.courseId)}">开始${title}</button>`}</section>`;
+      return `<section class="loop-session-start"><a href="${kind === "retest" ? wrongbookRoute(route.courseId) : "#dashboard"}">${kind === "retest" ? "← 错题回练" : "← 复习行动首页"}</a><span class="eyebrow">${kind === "mock" ? "训练卷 · 非官方考试结构" : "闭卷优先"}</span><h1>${esc(courseName(route.courseId))} · ${title}</h1><p>${description}</p>${kind === "retest" ? `<a class="action-primary" href="${wrongbookRoute(route.courseId)}">去选择错题</a>` : `<button class="action-primary" data-loop-action="${kind === "mock" ? "start-mock" : "start-diagnostic"}" data-course-id="${esc(route.courseId)}">开始${title}</button>`}</section>`;
     }
     const entry = currentEntry(); if (!entry) return `<section class="loop-empty">会话中没有题目。<a href="#dashboard">返回今日</a></section>`;
     const q = entry.question, graded = session.graded[q.id], revealed = session.revealed[q.id] || graded;
@@ -339,7 +359,8 @@
       itemKey: `${details.courseId}/${details.setMode}/${details.chapterId}/${q.id}`, mode: "selftest", result,
       verification: details.verification || (result === "ungraded" ? "none" : "answer_key"), rating: details.rating || (result === "correct" ? 3 : result === "incorrect" ? 1 : 0),
       sourceKind: details.sourceKind || q.source_kind || "unknown", answerStatus: answerStatus(q), evidenceStatus: q.trust || "unknown",
-      setMode: details.setMode, chapterId: details.chapterId
+      setMode: details.setMode, chapterId: details.chapterId,
+      reviewPointIds: Array.isArray(q.review_point_ids) ? q.review_point_ids : []
     });
   }
   function selfTestControls(details, visible) {

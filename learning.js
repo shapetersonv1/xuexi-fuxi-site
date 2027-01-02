@@ -87,17 +87,26 @@
       verification = "none";
     }
     const defaultKey = itemType === "review_point" ? `review:${courseId}/${itemId}` : `${courseId}/${itemId}`;
+    const setMode = text(raw.setMode, 60);
+    const chapterId = text(raw.chapterId, 100);
+    let itemKey = text(raw.itemKey || defaultKey, 500);
+    // 修复早期公网导入的短键；已有完整键时绝不按标题猜测或重写映射。
+    if (itemType === "question" && itemKey === defaultKey && setMode && chapterId) {
+      itemKey = `${courseId}/${setMode}/${chapterId}/${itemId}`;
+    }
     return {
       id,
       at: nowIso(raw.at),
       courseId,
       itemId,
-      itemKey: text(raw.itemKey || defaultKey, 500),
+      itemKey,
       itemType,
       mode: MODES.has(raw.mode) ? raw.mode : "selftest",
       sessionId: text(raw.sessionId, 180),
-      setMode: text(raw.setMode, 60),
-      chapterId: text(raw.chapterId, 100),
+      setMode,
+      chapterId,
+      // 只携带题目数据中已存在的映射；空数组表示没有可靠关联，绝不按题名猜知识点。
+      reviewPointIds: [...new Set(safeArray(raw.reviewPointIds, 100).map((x) => text(x, 240)).filter(Boolean))],
       result: verifiedResult,
       verification,
       confidence: Math.max(0, Math.min(3, Math.round(finite(raw.confidence, 0)))),
@@ -133,9 +142,12 @@
     const addedAt = iso(raw.addedAt);
     const updatedAt = iso(raw.updatedAt || raw.lastSeenAt || addedAt);
     if (!addedAt || !updatedAt) return null;
+    const lastResult = RESULTS.has(raw.lastResult) ? raw.lastResult : "incorrect";
+    const lastFailedAt = iso(raw.lastFailedAt || (["incorrect", "partial", "uncertain"].includes(lastResult) ? updatedAt : addedAt));
     return {
       addedAt,
       updatedAt,
+      lastFailedAt,
       lastSeenAt: iso(raw.lastSeenAt || updatedAt),
       resolvedAt: iso(raw.resolvedAt),
       open: raw.open !== false,
@@ -145,10 +157,25 @@
       itemType: text(raw.itemType || "question", 40),
       mode: text(raw.mode, 60),
       chapterId: text(raw.chapterId, 100),
+      reviewPointIds: [...new Set(safeArray(raw.reviewPointIds, 100).map((x) => text(x, 240)).filter(Boolean))],
       answerStatus: text(raw.answerStatus, 120),
       sourceKind: text(raw.sourceKind, 100),
       successDates: [...new Set(safeArray(raw.successDates, 100).map((x) => text(x, 10)).filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)))].sort(),
-      lastResult: RESULTS.has(raw.lastResult) ? raw.lastResult : "incorrect",
+      lastResult,
+    };
+  }
+
+  function combineWrongRecords(a, b) {
+    const latest = newer(a.updatedAt, b.updatedAt) ? b : a;
+    return {
+      ...latest,
+      addedAt: a.addedAt < b.addedAt ? a.addedAt : b.addedAt,
+      lastFailedAt: [a.lastFailedAt, b.lastFailedAt].filter(Boolean).sort().at(-1) || latest.lastFailedAt,
+      lastSeenAt: newer(a.lastSeenAt, b.lastSeenAt) ? b.lastSeenAt : a.lastSeenAt,
+      misses: Math.max(a.misses, b.misses),
+      reviewPointIds: [...new Set([...(a.reviewPointIds || []), ...(b.reviewPointIds || [])])],
+      // 无作答明细时采用最新端，宁可少算也不复活最新失败前的成功。
+      successDates: [...(latest.successDates || [])],
     };
   }
 
@@ -187,7 +214,13 @@
     for (const [key, value] of Object.entries(dict(raw.wrongBook))) {
       if (BLOCKED_KEYS.has(key)) continue;
       const wrong = normalizeWrong(value);
-      if (wrong) base.wrongBook[text(key, 500)] = wrong;
+      if (!wrong) continue;
+      let wrongKey = text(key, 500);
+      const shortKey = `${wrong.courseId}/${wrong.itemId}`;
+      if (wrong.itemType === "question" && wrongKey === shortKey && wrong.mode && wrong.chapterId) {
+        wrongKey = `${wrong.courseId}/${wrong.mode}/${wrong.chapterId}/${wrong.itemId}`;
+      }
+      base.wrongBook[wrongKey] = base.wrongBook[wrongKey] ? combineWrongRecords(base.wrongBook[wrongKey], wrong) : wrong;
     }
     for (const [key, value] of Object.entries(dict(raw.diagnostics))) {
       if (BLOCKED_KEYS.has(key)) continue;
@@ -216,7 +249,7 @@
     const attemptMap = new Map();
     for (const value of safeArray(raw.attempts, MAX_ATTEMPTS)) {
       const attempt = normalizeAttempt(value);
-      if (attempt) attemptMap.set(attempt.id, attempt);
+      if (attempt) attemptMap.set(attempt.id, attemptMap.has(attempt.id) ? mergeAttemptRecords(attemptMap.get(attempt.id), attempt) : attempt);
     }
     base.attempts = [...attemptMap.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).slice(-MAX_ATTEMPTS);
 
@@ -238,6 +271,8 @@
       });
     }
     base.events = [...eventMap.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).slice(-MAX_EVENTS);
+    // 启动即修复旧合并/部分备份留下的错误暂稳，不要求先连接本机磁盘。
+    for (const key of Object.keys(base.wrongBook)) reconcileWrongEvidence(base, key);
     return base;
   }
 
@@ -245,6 +280,14 @@
     const a = iso(left) || "";
     const b = iso(right) || "";
     return b > a;
+  }
+
+  function mergeAttemptRecords(previous, attempt) {
+    const latest = newer(previous.at, attempt.at) ? attempt : previous;
+    return {
+      ...latest,
+      reviewPointIds: [...new Set([...(previous.reviewPointIds || []), ...(attempt.reviewPointIds || [])])],
+    };
   }
 
   function merge(leftInput, rightInput) {
@@ -266,7 +309,7 @@
     const attemptMap = new Map();
     [...left.attempts, ...right.attempts].forEach((attempt) => {
       const previous = attemptMap.get(attempt.id);
-      if (!previous || newer(previous.at, attempt.at)) attemptMap.set(attempt.id, attempt);
+      attemptMap.set(attempt.id, previous ? mergeAttemptRecords(previous, attempt) : attempt);
     });
     out.attempts = [...attemptMap.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)).slice(-MAX_ATTEMPTS);
 
@@ -285,15 +328,10 @@
         out.wrongBook[key] = a || b;
         continue;
       }
-      const latest = newer(a.updatedAt, b.updatedAt) ? b : a;
-      out.wrongBook[key] = {
-        ...latest,
-        addedAt: a.addedAt < b.addedAt ? a.addedAt : b.addedAt,
-        lastSeenAt: newer(a.lastSeenAt, b.lastSeenAt) ? b.lastSeenAt : a.lastSeenAt,
-        misses: Math.max(a.misses, b.misses),
-        successDates: [...new Set([...a.successDates, ...b.successDates])].sort(),
-      };
+      out.wrongBook[key] = combineWrongRecords(a, b);
     }
+    // 作答事件是跨端证据的时序基准：只统计最新失败之后的独立再测成功。
+    for (const key of Object.keys(out.wrongBook)) reconcileWrongEvidence(out, key);
 
     for (const field of ["diagnostics", "mockRuns"]) {
       for (const key of new Set([...Object.keys(left[field]), ...Object.keys(right[field])])) {
@@ -388,6 +426,50 @@
     return `${year}-${month}-${day}`;
   }
 
+  function failedQuestionAttempt(attempt) {
+    return attempt.itemType === "question" && ["incorrect", "partial", "uncertain"].includes(attempt.result);
+  }
+
+  function successfulRetestAttempt(attempt) {
+    return attempt.itemType === "question" && attempt.result === "correct" && (attempt.mode === "retest" || attempt.retestOf);
+  }
+
+  function reconcileWrongEvidence(progress, key) {
+    const wrong = progress.wrongBook[key];
+    if (!wrong) return null;
+    const relevant = progress.attempts
+      .filter((attempt) => attempt.itemKey === key && (failedQuestionAttempt(attempt) || successfulRetestAttempt(attempt)))
+      .sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+    if (!relevant.length) return wrong;
+    const failures = relevant.filter(failedQuestionAttempt);
+    const latestFailure = failures[failures.length - 1] || null;
+    // lastFailedAt 独立于 lastResult 持久保存；后续成功、归一和合并都不能擦除失败边界。
+    const failureAt = [latestFailure?.at || "", wrong.lastFailedAt || "", wrong.addedAt || ""]
+      .filter(Boolean).sort().at(-1) || "";
+    const successes = relevant.filter((attempt) => successfulRetestAttempt(attempt) && (!failureAt || attempt.at > failureAt));
+    const firstSuccessByDate = new Map();
+    for (const attempt of successes) {
+      const date = localDate(attempt.at);
+      if (!firstSuccessByDate.has(date)) firstSuccessByDate.set(date, attempt);
+    }
+    const successDates = [...firstSuccessByDate.keys()].sort();
+    const secondDate = successDates[1] || "";
+    const latestEvidence = [...(latestFailure ? [latestFailure] : []), ...successes].sort((a, b) => a.at.localeCompare(b.at)).at(-1) || null;
+    const lastResult = wrong.updatedAt && (!latestEvidence || wrong.updatedAt > latestEvidence.at) ? wrong.lastResult : latestEvidence ? latestEvidence.result : wrong.lastResult;
+    progress.wrongBook[key] = {
+      ...wrong,
+      updatedAt: latestEvidence && newer(wrong.updatedAt, latestEvidence.at) ? latestEvidence.at : wrong.updatedAt,
+      lastFailedAt: failureAt,
+      lastSeenAt: newer(wrong.lastSeenAt, relevant[relevant.length - 1].at) ? relevant[relevant.length - 1].at : wrong.lastSeenAt,
+      reviewPointIds: [...new Set([...(wrong.reviewPointIds || []), ...relevant.flatMap((attempt) => attempt.reviewPointIds || [])])],
+      successDates,
+      open: successDates.length < 2,
+      resolvedAt: secondDate ? firstSuccessByDate.get(secondDate).at : "",
+      lastResult,
+    };
+    return progress.wrongBook[key];
+  }
+
   function appendEvent(progress, event) {
     const id = text(event.id, 180);
     if (!id || progress.events.some((item) => item.id === id)) return;
@@ -439,11 +521,13 @@
           misses: 0,
           courseId: attempt.courseId,
           itemId: attempt.itemId,
+          reviewPointIds: attempt.reviewPointIds,
           successDates: [],
         });
         progress.wrongBook[key] = {
           ...wrong,
           updatedAt: attempt.at,
+          lastFailedAt: [wrong.lastFailedAt, attempt.at].filter(Boolean).sort().at(-1),
           lastSeenAt: attempt.at,
           resolvedAt: "",
           open: true,
@@ -453,27 +537,37 @@
           itemType: attempt.itemType,
           mode: text(rawAttempt.setMode || attempt.mode, 60),
           chapterId: text(rawAttempt.chapterId, 100),
+          reviewPointIds: [...new Set([...(wrong.reviewPointIds || []), ...attempt.reviewPointIds])],
           answerStatus: attempt.answerStatus,
           sourceKind: attempt.sourceKind,
           successDates: [],
           lastResult: attempt.result,
         };
-      } else if (wrong && wrong.open && attempt.result === "correct" && (attempt.mode === "retest" || attempt.retestOf)) {
-        const date = localDate(attempt.at);
-        const successDates = [...new Set([...wrong.successDates, date])].sort();
-        const resolved = successDates.length >= 2;
-        progress.wrongBook[key] = {
-          ...wrong,
-          updatedAt: attempt.at,
-          lastSeenAt: attempt.at,
-          open: !resolved,
-          resolvedAt: resolved ? attempt.at : "",
-          successDates,
-          lastResult: "correct",
-        };
+        reconcileWrongEvidence(progress, key);
+      } else if (wrong && wrong.open && successfulRetestAttempt(attempt)) {
+        // 旧记录可能乱序导入；只让最新失败之后的成功进入稳定证据。
+        reconcileWrongEvidence(progress, key);
       }
     }
     return touch(progress, attempt.at);
+  }
+
+  function collectRepairPointIds(progress, courseId) {
+    const ids = [];
+    const seen = new Set();
+    const wrong = Object.values(progress.wrongBook)
+      .filter((item) => item.open && item.courseId === courseId && item.itemType === "question")
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    for (const item of wrong) {
+      for (const pointId of item.reviewPointIds || []) {
+        if (!seen.has(pointId)) { seen.add(pointId); ids.push(pointId); }
+      }
+    }
+    return ids;
+  }
+
+  function repairPointIds(progressInput, courseId) {
+    return collectRepairPointIds(normalize(progressInput), text(courseId, 100));
   }
 
   function buildReviewQueue(pointsInput, cardsInput, options = {}) {
@@ -483,34 +577,49 @@
     const now = nowIso(options.now);
     const mode = text(options.mode || "due", 30);
     const newLimit = Math.max(0, Math.round(finite(options.newLimit, 12)));
+    const sessionLimit = Math.max(1, Math.min(100, Math.round(finite(options.sessionLimit, 12))));
+    const repairIds = mode === "repair"
+      ? (Array.isArray(options.repairPointIds) ? [...new Set(options.repairPointIds.map((x) => text(x, 240)).filter(Boolean))] : collectRepairPointIds(normalize(options.progress), courseId))
+      : [];
+    const repairRank = new Map(repairIds.map((pointId, index) => [pointId, index]));
     const key = (point) => `review:${courseId}/${point.id}`;
     const due = [];
     const weak = [];
     const fresh = [];
+    const repair = [];
     const all = [];
     for (const point of points) {
       const card = cards[key(point)];
       const entry = { point, card: card || null, key: key(point) };
       all.push(entry);
+      if (repairRank.has(point.id)) repair.push(entry);
       if (!card) fresh.push(entry);
       else {
         if (card.due <= now) due.push(entry);
         if (card.lastRating <= 2 || card.lapses > 0 || card.difficulty >= 0.55) weak.push(entry);
       }
     }
-    due.sort((a, b) => a.card.due.localeCompare(b.card.due));
-    weak.sort((a, b) => (b.card.difficulty - a.card.difficulty) || (b.card.lapses - a.card.lapses));
+    const oldestFirst = (a, b) => a.card.due.localeCompare(b.card.due) || a.card.last.localeCompare(b.card.last);
+    due.sort(oldestFirst);
+    weak.sort((a, b) => (a.card.lastRating - b.card.lastRating) || oldestFirst(a, b));
+    repair.sort((a, b) => repairRank.get(a.point.id) - repairRank.get(b.point.id));
     let queue;
-    if (mode === "new") queue = fresh.slice(0, newLimit || points.length);
+    if (mode === "repair") queue = repair;
+    else if (mode === "new") queue = fresh.slice(0, newLimit || points.length);
     else if (mode === "weak") queue = weak;
     else if (mode === "all") queue = all;
-    else queue = [...due, ...fresh.slice(0, newLimit)];
-    const selected = new Set(queue.map((entry) => entry.key));
-    if (mode === "due") {
-      // 防止同一复习点在“到期”和“新点”两个分组重复出现。
-      queue = queue.filter((entry) => selected.delete(entry.key));
-    }
-    return queue;
+    else if (mode === "smart") {
+      // 一轮是短工作块而非每日配额：先救到期红黄，再覆盖新点，最后才轮到到期绿灯。
+      const red = due.filter((entry) => entry.card.lastRating === 1);
+      const yellow = due.filter((entry) => entry.card.lastRating !== 1 && entry.card.lastRating <= 2);
+      const green = due.filter((entry) => entry.card.lastRating >= 3);
+      queue = [...red, ...yellow, ...fresh, ...green].slice(0, sessionLimit);
+    } else queue = [...due, ...fresh.slice(0, newLimit)];
+    const selected = new Set();
+    return queue.filter((entry) => {
+      if (selected.has(entry.key)) return false;
+      selected.add(entry.key); return true;
+    });
   }
 
   function diagnosticCandidates(questionGroups) {
@@ -825,7 +934,7 @@
       const fingerprint = stableNumber(JSON.stringify([key, correct, at]));
       const before = progress.attempts.length;
       progress = recordAttempt(progress, {
-        id: `public-check:${fingerprint}`, courseId: parsed.courseId, itemType: "question", itemId: parsed.itemId,
+        id: `public-check:${fingerprint}`, courseId: parsed.courseId, itemType: "question", itemId: parsed.itemId, itemKey: key,
         sourceKind: "unknown", answerStatus: "unknown", mode: "selftest", setMode: parsed.setMode, chapterId: parsed.chapterId,
         result: resultLabel(correct), verification: correct === null ? "none" : "answer_key",
         rating: correct === true ? 3 : correct === false ? 1 : 0, at
@@ -838,7 +947,7 @@
       const eventAt = eventTime(at);
       const before = progress.attempts.length;
       progress = recordAttempt(progress, {
-        id: `public-save:${stableNumber(JSON.stringify([key, eventAt]))}`, courseId: parsed.courseId, itemType: "question", itemId: parsed.itemId,
+        id: `public-save:${stableNumber(JSON.stringify([key, eventAt]))}`, courseId: parsed.courseId, itemType: "question", itemId: parsed.itemId, itemKey: key,
         sourceKind: "unknown", answerStatus: "unknown", mode: "selftest", setMode: parsed.setMode, chapterId: parsed.chapterId,
         result: "ungraded", verification: "none", rating: 0, at: eventAt, note: "仅迁移已保存作答；没有判分，不记为错误或掌握"
       });
@@ -882,6 +991,7 @@
       const urgency = Math.max(0, 14 - Math.min(14, days));
       const label = text(labels[courseId] || courseId, 100);
       const wrong = Object.values(progress.wrongBook).filter((item) => item.open && item.courseId === courseId).length;
+      const repairIds = collectRepairPointIds(progress, courseId);
       const due = Object.entries(progress.reviewCards).filter(([key, card]) => key.startsWith(`review:${courseId}/`) && card.due <= now).length;
       const diagnostic = completedDiagnostic(progress, courseId);
       const totalPoints = finite(summaries[courseId]?.review_points, 0);
@@ -898,6 +1008,19 @@
           why: "尚无本科诊断完成记录；先建立基线，不能把空记录解释为已学或零掌握。",
         });
       }
+      if (repairIds.length) {
+        candidates.push({
+          id: `repair:${courseId}`,
+          courseId,
+          kind: "repair",
+          title: `${label} · 失败补漏（${repairIds.length} 个关联复习点）`,
+          minutes: Math.min(40, 6 + repairIds.length * 3),
+          // 已有失败证据先于任何课程的新诊断；考期只在同一证据层内调整顺序。
+          score: 400 + urgency * 8 + Math.min(30, repairIds.length * 2),
+          route: `#review/${encodeURIComponent(courseId)}/queue/repair`,
+          why: "这些复习点来自已答错题目的既有映射；先补缺失能力，再回原错题独立再测。补漏本身不会清掉错题。",
+        });
+      }
       if (wrong) {
         candidates.push({
           id: `retest:${courseId}`,
@@ -905,7 +1028,8 @@
           kind: "retest",
           title: `${label} · 错题再测（${wrong} 项待稳）`,
           minutes: Math.min(45, 8 + wrong * 3),
-          score: 155 + urgency * 7 + Math.min(30, wrong * 2),
+          // 无映射错题也必须先于新诊断；本层最高分仍低于任一补漏任务。
+          score: 320 + urgency * 2 + Math.min(20, wrong),
           route: `#wrongbook/${encodeURIComponent(courseId)}`,
           why: "优先处理已有错误证据；需不同日期两次再测成功才暂稳。",
         });
@@ -922,7 +1046,8 @@
           why: "这些点已有明确到期时间；先不看答案自忆，再评分调度。",
         });
       }
-      if (diagnostic && totalPoints) {
+      // 正向学习不被诊断串行锁死：诊断用于校准优先级，不是开始学习的前置门票。
+      if (totalPoints) {
         candidates.push({
           id: `new:${courseId}`,
           courseId,
@@ -931,7 +1056,7 @@
           minutes: 35,
           score: 105 + urgency * 6,
           route: `#review/${encodeURIComponent(courseId)}/queue/new`,
-          why: `已有诊断基线；本科共 ${totalPoints} 点，但数量不是掌握率。每次新点数量有限。`,
+          why: `本科共 ${totalPoints} 点，但数量不是掌握率。每轮只取一个短工作块；是否诊断只影响优先级，不阻塞主动回忆。`,
         });
         candidates.push({
           id: `transfer:${courseId}`,
@@ -996,6 +1121,7 @@
     recordAttempt,
     appendEvent,
     computeNextSchedule,
+    repairPointIds,
     buildReviewQueue,
     diagnosticCandidates,
     selectDiagnostic,
